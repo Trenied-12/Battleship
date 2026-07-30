@@ -1,0 +1,220 @@
+rules_version = '2';
+
+/**
+ * Battleship 2.0 — Firestore Security Rules
+ *
+ * These rules are the ONLY thing standing between a player and the opponent's
+ * fleet. Client-side hiding is not security: anyone can read a document their
+ * browser was allowed to fetch. See docs/ARCHITECTURE.md §4 and ADR-003.
+ *
+ * Trust model without Cloud Functions (Spark plan, ADR-004):
+ *   • Secrets are enforced structurally — a player literally cannot read the
+ *     document holding the enemy fleet.
+ *   • Progression (coins, ELO) is client-written and can only be BOUNDED here,
+ *     not verified. Every such rule is marked TRUST BOUNDARY below. Move these
+ *     writes to a Cloud Function before ranked play means anything.
+ */
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helpers ────────────────────────────────────────────────────────────
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    /** Fields that changed in this write. */
+    function changed() {
+      return incoming().diff(existing()).affectedKeys();
+    }
+
+    // ── Users ──────────────────────────────────────────────────────────────
+    match /users/{uid} {
+      // Profiles are public: leaderboards and match history need to show names.
+      allow read: if signedIn();
+
+      allow create: if isSelf(uid)
+        && incoming().progression.coins == 0
+        && incoming().progression.level == 1
+        && incoming().rating.elo == 1000;
+
+      allow update: if isSelf(uid)
+        && validProgression()
+        && validRating();
+
+      allow delete: if false; // account deletion goes through support, not the client
+
+      /**
+       * TRUST BOUNDARY — bounded, not verified.
+       * A determined attacker can still call this repeatedly. The caps only
+       * stop casual console tampering and make abuse visible in the audit log.
+       */
+      function validProgression() {
+        let before = existing().progression;
+        let after = incoming().progression;
+        return after.coins >= 0
+          // At most one match's worth of reward per write (win + perfect bonus).
+          && after.coins <= before.coins + 150
+          && after.level >= before.level
+          && after.level <= before.level + 1
+          && after.xp >= before.xp
+          // Unlocked gadgets may only ever grow.
+          && after.unlockedGadgets.size() >= before.unlockedGadgets.size()
+          // The loadout cap is a game rule, so it is enforced server-side too.
+          && after.loadout.size() <= 3;
+      }
+
+      function validRating() {
+        let before = existing().rating;
+        let after = incoming().rating;
+        return after.elo >= 0
+          && after.elo <= 4000
+          // K-factor is 32; ±64 leaves room for provisional adjustments.
+          && after.elo <= before.elo + 64
+          && after.elo >= before.elo - 64
+          && after.wins >= before.wins
+          && after.losses >= before.losses
+          && (after.wins + after.losses) <= (before.wins + before.losses) + 1;
+      }
+    }
+
+    // ── Display-name uniqueness ────────────────────────────────────────────
+    // Firestore has no unique constraint; the document ID IS the constraint.
+    match /usernames/{name} {
+      allow read: if true; // availability check before sign-up
+      allow create: if isSelf(incoming().uid)
+        && name.size() >= 3
+        && name.size() <= 20
+        && name.matches('^[a-z0-9_-]+$');
+      // Never overwritable — that is the whole point.
+      allow update, delete: if false;
+    }
+
+    // ── Games ──────────────────────────────────────────────────────────────
+    match /games/{gameId} {
+      function isPlayer() {
+        return signedIn() && request.auth.uid in existing().playerIds;
+      }
+
+      // Readable by the two participants and by spectators of finished matches.
+      allow read: if signedIn()
+        && (request.auth.uid in existing().playerIds
+            || existing().status == 'finished');
+
+      allow create: if signedIn()
+        && request.auth.uid in incoming().playerIds
+        && incoming().playerIds.size() <= 2
+        && incoming().status in ['waiting', 'placement'];
+
+      allow update: if isPlayer()
+        // The seed and rule version fix the match's determinism — changing
+        // either mid-game would rewrite history and invalidate the replay.
+        && incoming().seed == existing().seed
+        && incoming().rulesVersion == existing().rulesVersion
+        && !changed().hasAny(['createdAt'])
+        // A finished match is immutable except for the post-game reveal.
+        && (existing().status != 'finished' || changed().hasOnly(['reveal']));
+
+      allow delete: if false;
+
+      // ── Append-only action log ───────────────────────────────────────────
+      match /actions/{seq} {
+        function game() {
+          return get(/databases/$(database)/documents/games/$(gameId)).data;
+        }
+
+        allow read: if signedIn() && request.auth.uid in game().playerIds;
+
+        allow create: if signedIn()
+          && request.auth.uid in game().playerIds
+          && incoming().by == request.auth.uid
+          && incoming().at == request.time;
+
+        // Immutable. This is what makes the log trustworthy as a replay and
+        // as evidence when a commitment check fails.
+        allow update, delete: if false;
+      }
+
+      // ── FOG OF WAR ───────────────────────────────────────────────────────
+      // The single most important rule in this file: only you can read your
+      // own fleet. Not the opponent, not a spectator, not the lobby list.
+      match /private/{uid} {
+        allow read, write: if isSelf(uid);
+      }
+
+      match /presence/{uid} {
+        allow read: if signedIn();
+        allow write: if isSelf(uid);
+      }
+    }
+
+    // ── Replays ────────────────────────────────────────────────────────────
+    match /replays/{gameId} {
+      // Public: sharing a replay link is a feature.
+      allow read: if true;
+
+      // Written once, when the match ends, by a participant.
+      allow create: if signedIn()
+        && request.auth.uid in incoming().meta.playerIds;
+      allow update, delete: if false;
+    }
+
+    // ── Leaderboards ───────────────────────────────────────────────────────
+    match /leaderboards/{board}/entries/{uid} {
+      allow read: if true;
+      // TRUST BOUNDARY — a denormalised projection the client writes about
+      // itself. Cross-checked against users/{uid} only by the reader today.
+      allow write: if isSelf(uid) && incoming().elo <= 4000;
+    }
+
+    match /seasons/{seasonId} {
+      allow read: if true;
+      allow write: if false; // seasons are operated, not player-driven
+
+      match /entries/{uid} {
+        allow read: if true;
+        allow write: if isSelf(uid);
+      }
+
+      // One vote per player on the next season's ability.
+      match /votes/{uid} {
+        allow read: if signedIn();
+        allow create: if isSelf(uid);
+        allow update, delete: if false;
+      }
+    }
+
+    // ── Social ─────────────────────────────────────────────────────────────
+    match /friendships/{uid}/friends/{friendUid} {
+      allow read: if isSelf(uid);
+      // Either side may create the edge (that is a friend request); only the
+      // owner may remove it.
+      allow create: if isSelf(uid) || isSelf(friendUid);
+      allow update, delete: if isSelf(uid);
+    }
+
+    // ── Open lobbies ───────────────────────────────────────────────────────
+    match /lobbies/{lobbyId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && incoming().hostId == request.auth.uid;
+      allow update: if signedIn()
+        && (existing().hostId == request.auth.uid
+            || changed().hasOnly(['guestId', 'status']));
+      allow delete: if signedIn() && existing().hostId == request.auth.uid;
+    }
+
+    // Anything not matched above is denied. Never add a catch-all allow.
+  }
+}

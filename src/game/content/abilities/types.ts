@@ -1,0 +1,62 @@
+/**
+ * The contract every ability implements.
+ *
+ * Adding a Season ability means writing one file against this interface and
+ * adding one line to the registry — engine, UI, AI and stats pick it up by
+ * iterating the registry (ADR-006).
+ */
+
+import type { AbilityContext } from '../../engine/combat';
+import type { AbilityId, AbilityTarget, GadgetId } from '../../engine/types';
+
+export type AbilityCategory = 'attack' | 'intel' | 'defense';
+
+export type TargetingMode =
+  /** One enemy cell. */
+  | 'cell'
+  /** One enemy cell plus a horizontal/vertical orientation. */
+  | 'line'
+  /** Several enemy cells at once. */
+  | 'multi'
+  /** One of your own ships. */
+  | 'ownShip';
+
+export interface AbilityAvailability {
+  ok: boolean;
+  /** i18n key explaining why not. */
+  reason?: string;
+}
+
+export interface AbilityDefinition {
+  id: AbilityId;
+  category: AbilityCategory;
+  /** Emoji glyph — cheap, scalable, and no sprite sheet to maintain. */
+  icon: string;
+  baseCost: number;
+  targeting: TargetingMode;
+  /** How many cells `multi` targeting expects. */
+  targetCount?: number;
+
+  /**
+   * Only offered when this gadget is in the player's loadout. Lets a gadget
+   * grant an active ability without the hotbar needing to know about gadgets.
+   */
+  requiresGadget?: GadgetId;
+
+  /**
+   * Intel abilities leave the turn with the attacker on purpose: energy buys
+   * information, attacks buy tempo. Mixing both would make radar unaffordable.
+   */
+  endsTurn: boolean;
+
+  /** Cost after weather and gadget modifiers. */
+  cost(ctx: AbilityContext): number;
+
+  /** Non-energy requirements: cooldowns, a surviving ship, a free charge. */
+  available(ctx: AbilityContext): AbilityAvailability;
+
+  /** Applies the ability. Mutates `ctx.state`, appends to `ctx.effects`. */
+  resolve(ctx: AbilityContext, target: AbilityTarget): void;
+}
+
+export type AbilityRegistry = Record<AbilityId, AbilityDefinition>;

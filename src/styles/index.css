@@ -1,0 +1,171 @@
+@import 'tailwindcss';
+
+/**
+ * Design tokens — "modern strategy app meets sci-fi military console".
+ *
+ * Deep abyss blues for the sea, a single cyan signal colour for anything the
+ * system knows, amber for warnings and red for damage. Colour is never the only
+ * carrier of meaning: every board state also has a distinct glyph and shape, so
+ * the game stays readable for colour-blind players.
+ */
+@theme {
+  /* Surfaces */
+  --color-abyss: #060b14;
+  --color-deep: #0a1220;
+  --color-hull: #0d1826;
+  --color-hull-raised: #142234;
+  --color-plate: #1b2c42;
+  --color-grid: #1e3550;
+
+  /* Signal */
+  --color-sonar: #22d3ee;
+  --color-sonar-dim: #0e7490;
+  --color-sonar-glow: #67e8f9;
+
+  /* Status */
+  --color-friendly: #34d399;
+  --color-damage: #f87171;
+  --color-fire: #fb923c;
+  --color-warn: #fbbf24;
+  --color-ghost: #a78bfa;
+
+  /* Text */
+  --color-ink: #e2e8f0;
+  --color-ink-dim: #94a3b8;
+  --color-ink-faint: #64748b;
+
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, monospace;
+  --font-display: 'Segoe UI', ui-sans-serif, system-ui, sans-serif;
+
+  --radius-panel: 0.75rem;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-abyss text-ink antialiased;
+    font-family: var(--font-display);
+    /* Faint sonar grid over the whole app — sells the console feel for ~0 cost. */
+    background-image:
+      radial-gradient(circle at 20% 0%, rgb(34 211 238 / 0.06), transparent 45%),
+      radial-gradient(circle at 85% 100%, rgb(52 211 153 / 0.05), transparent 40%),
+      linear-gradient(rgb(30 53 80 / 0.25) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(30 53 80 / 0.25) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
+    overscroll-behavior: none;
+  }
+
+  /* Touch devices: never let a double-tap zoom the board mid-match. */
+  button {
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-sonar;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    @apply bg-deep;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply bg-plate rounded-full;
+  }
+}
+
+@layer components {
+  /*
+   * A console panel: the one surface treatment the whole UI is built from.
+   * Written as plain CSS rather than @apply — Tailwind 4 only lets @apply
+   * reference real utilities, so a component class cannot extend another one.
+   */
+  .panel,
+  .panel-raised {
+    border-radius: var(--radius-panel);
+    border: 1px solid --alpha(var(--color-grid) / 70%);
+    background-color: --alpha(var(--color-hull) / 80%);
+    backdrop-filter: blur(4px);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.04),
+      0 12px 32px -12px rgb(0 0 0 / 0.8);
+  }
+
+  .panel-raised {
+    background-color: --alpha(var(--color-hull-raised) / 80%);
+  }
+
+  /* Small uppercase label used for every readout heading. */
+  .readout {
+    @apply font-mono text-[0.65rem] uppercase tracking-[0.18em] text-ink-faint;
+  }
+
+  .stat-value {
+    @apply font-mono text-2xl font-semibold tabular-nums text-ink;
+  }
+}
+
+@layer utilities {
+  .text-glow {
+    text-shadow: 0 0 12px currentColor;
+  }
+
+  .ring-glow {
+    box-shadow:
+      0 0 0 1px currentColor,
+      0 0 18px -2px currentColor;
+  }
+
+  /* Sweeping radar line, reused by the loading state and the radar ability. */
+  @keyframes sonar-sweep {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .animate-sweep {
+    animation: sonar-sweep 3s linear infinite;
+  }
+
+  @keyframes pulse-ring {
+    0% {
+      transform: scale(0.6);
+      opacity: 0.9;
+    }
+    100% {
+      transform: scale(2.6);
+      opacity: 0;
+    }
+  }
+  .animate-ping-slow {
+    animation: pulse-ring 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+  }
+}
+
+/**
+ * Respect the OS setting. The game leans on motion for feedback, so instead of
+ * removing animation entirely we collapse it to near-instant — the information
+ * still arrives, it just stops moving.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

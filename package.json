@@ -1,0 +1,43 @@
+{
+  "name": "battleship-2",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Battleship 2.0 — taktisches Schiffe-Versenken mit Energie, Fähigkeiten, Wetter und Online-Duellen.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "lint": "oxlint",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm run lint && npm test",
+    "firebase:rules": "firebase deploy --only firestore:rules,firestore:indexes",
+    "firebase:emulate": "firebase emulators:start"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "firebase": "^12.17.0",
+    "framer-motion": "^12.43.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "tailwind-merge": "^3.6.0",
+    "zustand": "^5.0.14"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/node": "^24.13.3",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.4",
+    "@vitest/coverage-v8": "^4.1.10",
+    "oxlint": "^1.75.0",
+    "tailwindcss": "^4.3.3",
+    "typescript": "~6.0.2",
+    "vite": "^8.2.0",
+    "vite-plugin-pwa": "^1.3.0",
+    "vitest": "^4.1.10"
+  }
+}

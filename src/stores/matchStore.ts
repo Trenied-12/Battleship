@@ -1,0 +1,434 @@
+/**
+ * Match orchestration.
+ *
+ * The store owns *when* things happen — the engine owns *what* happens. Every
+ * rule question is delegated to `applyAction`; this file only sequences turns,
+ * drives the AI, and turns the engine's effect stream into overlay animations.
+ *
+ * Keeping that split honest is what lets the same code drive an online match
+ * and a replay later: swap where actions come from, change nothing else.
+ */
+
+import { create } from 'zustand';
+import {
+  applyAction,
+  autoPlaceFleet,
+  autoPlaceLoadout,
+  createGame,
+  createRng,
+  projectEffects,
+  projectState,
+  randomSeed,
+  type AbilityId,
+  type AbilityTarget,
+  type CellIndex,
+  type Effect,
+  type GadgetId,
+  type GameAction,
+  type GameState,
+  type Orientation,
+  type PlacedShip,
+  type PlayerSlot,
+} from '@/game/engine';
+import { ABILITIES, checkAbility } from '@/game/content/abilities';
+import { AI_PRESETS, chooseAction, type Difficulty } from '@/game/ai/opponent';
+import type { AbilityContext } from '@/game/engine';
+
+/** An effect being animated, with the identity React needs for exit transitions. */
+export interface Overlay {
+  id: number;
+  effect: Effect;
+  /** Which board it belongs to: the viewer's own or the enemy's. */
+  board: 'own' | 'enemy';
+}
+
+const HUMAN: PlayerSlot = 0;
+const AI: PlayerSlot = 1;
+
+/** How long each effect stays on screen, and how far apart they fire. */
+const EFFECT_TIMING: Partial<Record<Effect['kind'], { stagger: number; ttl: number }>> = {
+  shot: { stagger: 190, ttl: 900 },
+  mine: { stagger: 260, ttl: 1300 },
+  shipSunk: { stagger: 240, ttl: 1800 },
+  radar: { stagger: 0, ttl: 2200 },
+  radarBlocked: { stagger: 0, ttl: 1600 },
+  recon: { stagger: 0, ttl: 2400 },
+  torpedoRun: { stagger: 0, ttl: 1500 },
+  smoke: { stagger: 0, ttl: 1600 },
+  dive: { stagger: 0, ttl: 1400 },
+  repair: { stagger: 0, ttl: 1400 },
+  weather: { stagger: 0, ttl: 2600 },
+};
+const DEFAULT_TIMING = { stagger: 120, ttl: 900 };
+
+let overlayId = 0;
+let aiTimer: ReturnType<typeof setTimeout> | null = null;
+
+export interface MatchStore {
+  state: GameState | null;
+  /** The slot the local human plays. Slot 1 is the AI in offline matches. */
+  viewer: PlayerSlot;
+  difficulty: Difficulty;
+  /** Append-only — this is the replay and, later, the network payload. */
+  actionLog: GameAction[];
+
+  overlays: Overlay[];
+  /** True while the AI is deliberating; blocks input without disabling the UI. */
+  aiThinking: boolean;
+  error: string | null;
+
+  // Targeting UI
+  selectedAbility: AbilityId | null;
+  pendingTargets: CellIndex[];
+  orientation: Orientation;
+  hoverCell: CellIndex | null;
+
+  startOffline(difficulty: Difficulty, gadgets: GadgetId[]): void;
+  submitFleet(ships: PlacedShip[], mines: CellIndex[], decoys: CellIndex[]): void;
+  selectAbility(id: AbilityId | null): void;
+  setOrientation(o: Orientation): void;
+  setHover(cell: CellIndex | null): void;
+  /** The single entry point for clicking an enemy cell. */
+  targetCell(cell: CellIndex): void;
+  useAbilityOnOwnShip(id: AbilityId, shipId: string): void;
+  resign(): void;
+  clearError(): void;
+  reset(): void;
+
+  // Derived.
+  // NOTE: there is deliberately no `view()` here. Returning a freshly built
+  // projection from a Zustand selector hands React a new snapshot on every
+  // render and trips useSyncExternalStore's identity check. Use the memoised
+  // `useMatchView()` hook instead.
+  canUse(id: AbilityId): { ok: boolean; reason?: string };
+  abilityCost(id: AbilityId): number;
+}
+
+export const useMatchStore = create<MatchStore>((set, get) => {
+  /** Builds the context abilities are validated against, for UI previews. */
+  function context(state: GameState, slot: PlayerSlot): AbilityContext {
+    return {
+      state,
+      attacker: state.players[slot],
+      defender: state.players[slot === 0 ? 1 : 0],
+      slot,
+      rng: { ...state.rng }, // a copy: previews must never advance the stream
+      effects: [],
+      turnEnded: false,
+      earnedExtraTurn: false,
+    };
+  }
+
+  /** Schedules the visual playback of one batch of effects. */
+  function enqueue(effects: Effect[], viewer: PlayerSlot): void {
+    let delay = 0;
+    for (const effect of projectEffects(effects, viewer)) {
+      const timing = EFFECT_TIMING[effect.kind] ?? DEFAULT_TIMING;
+      const overlay: Overlay = {
+        id: ++overlayId,
+        effect,
+        board: boardOf(effect, viewer),
+      };
+      const at = delay;
+      setTimeout(() => {
+        set((s) => ({ overlays: [...s.overlays, overlay] }));
+        setTimeout(
+          () =>
+            set((s) => ({ overlays: s.overlays.filter((o) => o.id !== overlay.id) })),
+          timing.ttl,
+        );
+      }, at);
+      delay += timing.stagger;
+    }
+  }
+
+  /** Which of the two boards an effect should be drawn on. */
+  function boardOf(effect: Effect, viewer: PlayerSlot): 'own' | 'enemy' {
+    switch (effect.kind) {
+      case 'shot':
+      case 'radar':
+      case 'radarBlocked':
+      case 'recon':
+      case 'torpedoRun':
+        return effect.by === viewer ? 'enemy' : 'own';
+      case 'mine':
+      case 'shipSunk':
+      case 'smoke':
+      case 'dive':
+      case 'surface':
+      case 'armorAbsorb':
+      case 'repair':
+        return effect.owner === viewer ? 'own' : 'enemy';
+      default:
+        return 'own';
+    }
+  }
+
+  /** Applies an action, records it, and plays back what happened. */
+  function dispatch(action: GameAction): boolean {
+    const current = get().state;
+    if (!current) return false;
+
+    const result = applyAction(current, action);
+    if (!result.ok) {
+      set({ error: result.error ?? 'error.abilityUnavailable' });
+      return false;
+    }
+
+    set((s) => ({
+      state: result.state,
+      actionLog: [...s.actionLog, action],
+      error: null,
+      selectedAbility: null,
+      pendingTargets: [],
+    }));
+    enqueue(result.effects, get().viewer);
+    return true;
+  }
+
+  /**
+   * Runs AI turns until control returns to the human. The AI can chain turns by
+   * hitting, so this is a loop rather than a single move — with a pause between
+   * each so the player can actually follow what happened.
+   */
+  function scheduleAiTurn(): void {
+    if (aiTimer) clearTimeout(aiTimer);
+
+    const { state } = get();
+    if (!state || state.phase !== 'battle' || state.activePlayer !== AI) {
+      set({ aiThinking: false });
+      return;
+    }
+
+    set({ aiThinking: true });
+    aiTimer = setTimeout(() => {
+      const snapshot = get().state;
+      if (!snapshot || snapshot.phase !== 'battle' || snapshot.activePlayer !== AI) {
+        set({ aiThinking: false });
+        return;
+      }
+
+      const view = projectState(snapshot, AI);
+      // The AI gets its OWN stream, derived from the game seed and the turn
+      // counter. Two reasons: passing `snapshot.rng` would mutate the stored
+      // state in place (breaking the engine's purity contract), and it would
+      // couple the number of AI dice rolls to the game's weather rolls, so any
+      // tweak to AI heuristics would silently change every past replay.
+      const aiRng = createRng((snapshot.rng.seed ^ (snapshot.turn * 0x9e3779b1)) >>> 0);
+      const action = chooseAction(
+        view,
+        snapshot,
+        AI,
+        AI_PRESETS[get().difficulty],
+        aiRng,
+      );
+
+      if (!dispatch(action)) {
+        // A rejected AI move must not deadlock the match: fall back to any
+        // legal cell so the game continues and the bug shows up in the log.
+        console.error('AI produced an illegal action', action, get().error);
+        const fallback = firstUnshotCell(get().state!, AI);
+        if (fallback !== null) dispatch({ type: 'fire', player: AI, cell: fallback });
+      }
+
+      scheduleAiTurn();
+    }, 620 + Math.random() * 420);
+  }
+
+  function firstUnshotCell(state: GameState, slot: PlayerSlot): CellIndex | null {
+    const marks = state.players[slot].intel.marks;
+    for (let cell = 0; cell < 100; cell++) if (!marks[cell]) return cell;
+    return null;
+  }
+
+  return {
+    state: null,
+    viewer: HUMAN,
+    difficulty: 'officer',
+    actionLog: [],
+    overlays: [],
+    aiThinking: false,
+    error: null,
+    selectedAbility: null,
+    pendingTargets: [],
+    orientation: 'h',
+    hoverCell: null,
+
+    startOffline(difficulty, gadgets) {
+      if (aiTimer) clearTimeout(aiTimer);
+      const seed = randomSeed();
+
+      const state = createGame({
+        id: `offline-${seed}`,
+        seed,
+        players: [
+          { id: 'you', displayName: 'Du', gadgets },
+          { id: 'ai', displayName: AI_LABEL[difficulty], isAI: true, gadgets: [] },
+        ],
+      });
+
+      set({
+        state,
+        viewer: HUMAN,
+        difficulty,
+        actionLog: [],
+        overlays: [],
+        aiThinking: false,
+        error: null,
+        selectedAbility: null,
+        pendingTargets: [],
+        hoverCell: null,
+      });
+    },
+
+    submitFleet(ships, mines, decoys) {
+      const { state, difficulty } = get();
+      if (!state) return;
+
+      const humanGadgets = state.players[HUMAN].gadgets;
+      if (
+        !dispatch({
+          type: 'placeFleet',
+          player: HUMAN,
+          ships,
+          mines,
+          decoys,
+          gadgets: humanGadgets,
+        })
+      ) {
+        return;
+      }
+
+      // The AI lays out its own fleet from the shared seeded stream.
+      const rng = createRng(get().state!.rng.seed ^ 0x5eed);
+      const aiShips = autoPlaceFleet(rng, AI);
+      const aiLoadout = autoPlaceLoadout(rng, aiShips);
+      dispatch({
+        type: 'placeFleet',
+        player: AI,
+        ships: aiShips,
+        mines: aiLoadout.mines,
+        decoys: aiLoadout.decoys,
+        gadgets: difficulty === 'admiral' ? ['efficientRadar', 'extraMine'] : [],
+      });
+
+      if (get().state?.activePlayer === AI) scheduleAiTurn();
+    },
+
+    selectAbility(id) {
+      const { selectedAbility } = get();
+      set({
+        selectedAbility: selectedAbility === id ? null : id,
+        pendingTargets: [],
+        error: null,
+      });
+    },
+
+    setOrientation(orientation) {
+      set({ orientation });
+    },
+
+    setHover(hoverCell) {
+      set({ hoverCell });
+    },
+
+    targetCell(cell) {
+      const { state, selectedAbility, pendingTargets, orientation, aiThinking } = get();
+      if (!state || state.phase !== 'battle' || aiThinking) return;
+      if (state.activePlayer !== HUMAN) {
+        set({ error: 'error.notYourTurn' });
+        return;
+      }
+
+      // No ability selected → the free standard shot.
+      if (!selectedAbility) {
+        dispatch({ type: 'fire', player: HUMAN, cell });
+        if (get().state?.activePlayer === AI) scheduleAiTurn();
+        return;
+      }
+
+      const def = ABILITIES[selectedAbility];
+
+      // Multi-target abilities collect clicks until they have enough.
+      if (def.targeting === 'multi') {
+        const needed = def.targetCount ?? 1;
+        const next = pendingTargets.includes(cell)
+          ? pendingTargets.filter((c) => c !== cell)
+          : [...pendingTargets, cell];
+
+        if (next.length < needed) {
+          set({ pendingTargets: next, error: null });
+          return;
+        }
+        dispatch({
+          type: 'useAbility',
+          player: HUMAN,
+          ability: selectedAbility,
+          target: { cells: next.slice(0, needed) },
+        });
+        if (get().state?.activePlayer === AI) scheduleAiTurn();
+        return;
+      }
+
+      const target: AbilityTarget = { cell };
+      if (def.targeting === 'line') target.orientation = orientation;
+
+      dispatch({
+        type: 'useAbility',
+        player: HUMAN,
+        ability: selectedAbility,
+        target,
+      });
+      if (get().state?.activePlayer === AI) scheduleAiTurn();
+    },
+
+    useAbilityOnOwnShip(id, shipId) {
+      const { state, aiThinking } = get();
+      if (!state || state.phase !== 'battle' || aiThinking) return;
+      dispatch({ type: 'useAbility', player: HUMAN, ability: id, target: { shipId } });
+      if (get().state?.activePlayer === AI) scheduleAiTurn();
+    },
+
+    resign() {
+      if (aiTimer) clearTimeout(aiTimer);
+      dispatch({ type: 'resign', player: HUMAN });
+      set({ aiThinking: false });
+    },
+
+    clearError() {
+      set({ error: null });
+    },
+
+    reset() {
+      if (aiTimer) clearTimeout(aiTimer);
+      set({
+        state: null,
+        actionLog: [],
+        overlays: [],
+        aiThinking: false,
+        error: null,
+        selectedAbility: null,
+        pendingTargets: [],
+        hoverCell: null,
+      });
+    },
+
+    canUse(id) {
+      const { state, viewer } = get();
+      if (!state || state.phase !== 'battle') return { ok: false };
+      return checkAbility(id, context(state, viewer));
+    },
+
+    abilityCost(id) {
+      const { state, viewer } = get();
+      if (!state) return ABILITIES[id].baseCost;
+      return ABILITIES[id].cost(context(state, viewer));
+    },
+  };
+});
+
+const AI_LABEL: Record<Difficulty, string> = {
+  recruit: 'Rekrut Rasmus',
+  officer: 'Offizier Okka',
+  admiral: 'Admiral Adler',
+};
