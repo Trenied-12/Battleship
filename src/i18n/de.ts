@@ -468,7 +468,9 @@ export const de = {
       notFound: 'Kein Gefecht mit diesem Code.',
       full: 'Dieses Gefecht ist bereits voll.',
       own: 'Das ist dein eigenes Gefecht.',
-      failed: 'Beitritt fehlgeschlagen.',
+      denied:
+        'Der Server hat den Beitritt abgelehnt. Die Security Rules in der Firebase Console sind vermutlich älter als diese Version des Spiels.',
+      failed: 'Beitritt fehlgeschlagen. Details stehen in der Browser-Konsole (F12).',
     },
   },
 } as const;

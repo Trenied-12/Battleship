@@ -112,7 +112,7 @@ export async function createMatch(
 
 export type JoinResult =
   | { ok: true; handle: MatchHandle }
-  | { ok: false; reason: 'notFound' | 'full' | 'own' | 'failed' };
+  | { ok: false; reason: 'notFound' | 'full' | 'own' | 'denied' | 'failed' };
 
 /** Joins by code and takes slot 1. */
 export async function joinMatch(code: string, user: SessionUser): Promise<JoinResult> {
@@ -146,8 +146,16 @@ export async function joinMatch(code: string, user: SessionUser): Promise<JoinRe
     });
     await updateDoc(lobbyRef, { guestId: user.uid, status: 'full' });
     return { ok: true, handle: { gameId: lobby.gameId, code: normalised, slot: 1 } };
-  } catch {
-    return { ok: false, reason: 'failed' };
+  } catch (error) {
+    /*
+     * Swallowing this used to turn a specific, fixable problem — the security
+     * rules rejecting the write — into a blank "join failed" with nothing in
+     * the console to go on. A rules mismatch is the single most likely reason
+     * a join breaks, so it gets its own message and the code is logged.
+     */
+    const code = (error as { code?: string }).code ?? '';
+    console.error('[battleship] join failed', code, error);
+    return { ok: false, reason: code === 'permission-denied' ? 'denied' : 'failed' };
   }
 }
 
