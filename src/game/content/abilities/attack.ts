@@ -183,12 +183,16 @@ export const salvo: AbilityDefinition = {
     return { ok: true };
   },
 
-  resolve(ctx, target) {
+  // Arming the cooldown is the attacker's own bookkeeping, so it must survive
+  // the online path where the defender does the resolving.
+  commit(ctx) {
     const flagship = ctx.attacker.ships.find(
       (s) => s.shipClass === 'battleship' && !s.sunk,
-    )!;
-    flagship.lastSalvoRound = ctx.state.round;
+    );
+    if (flagship) flagship.lastSalvoRound = ctx.state.round;
+  },
 
+  resolve(ctx, target) {
     for (const cell of (target.cells ?? []).slice(0, SALVO_SHOTS)) {
       resolveImpact(ctx, cell, { skipResolved: true });
       if (ctx.turnEnded) break;

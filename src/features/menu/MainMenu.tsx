@@ -23,8 +23,11 @@ interface Entry {
 }
 
 const ENTRIES: Entry[] = [
+  // The two playable modes lead, full width. Everything below is one grid of
+  // six — which is also why neither of them may go back to being a small tile:
+  // an odd count leaves a lone card stranded on the last row.
   { id: 'play', icon: '⚓', wide: true },
-  { id: 'multiplayer', icon: '🛰️', phase: 3 },
+  { id: 'multiplayer', icon: '🛰️', wide: true },
   { id: 'profile', icon: '🎖️', phase: 4 },
   { id: 'leaderboard', icon: '🏆', phase: 4 },
   { id: 'stats', icon: '📊', phase: 4 },
@@ -37,7 +40,7 @@ export function MainMenu({ onSelect }: { onSelect: (target: MenuTarget) => void 
   const { sound, motion: motionOn, toggleSound, toggleMotion } = useUiStore();
 
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col justify-center gap-8 p-6">
+    <div className="mx-auto flex min-h-dvh w-full max-w-4xl flex-col justify-center gap-8 p-6">
       <header className="text-center">
         <motion.h1
           initial={{ opacity: 0, y: -12 }}

@@ -247,6 +247,21 @@ export type GameAction =
       decoys: CellIndex[];
       gadgets: GadgetId[];
     }
+  /**
+   * Online only: the OPPONENT reported ready without revealing anything.
+   *
+   * Their fleet must never travel over the wire (ARCHITECTURE §4), so this
+   * seats a phantom fleet instead — the right ships with the right ids and
+   * sizes, but no positions. It fills in only where the enemy chooses to
+   * reveal something, which in practice means a ship going down.
+   */
+  | {
+      type: 'placeFleetHidden';
+      player: PlayerSlot;
+      gadgets: GadgetId[];
+      /** SHA-256 of their fleet, checked against the reveal at the end. */
+      commitment: string;
+    }
   | { type: 'fire'; player: PlayerSlot; cell: CellIndex }
   | {
       type: 'useAbility';
@@ -296,6 +311,51 @@ export interface ActionResult {
   ok: boolean;
   state: GameState;
   effects: Effect[];
+  /**
+   * The subset of `effects` the ability itself produced, before the reducer
+   * added turn, energy and weather bookkeeping.
+   *
+   * This is what an online client publishes as its authoritative answer: the
+   * opponent feeds it back in as `ApplyOptions.resolution` and lands on the
+   * same state without ever seeing the board it was computed from.
+   */
+  resolution: Effect[];
+  /**
+   * The RNG cursor immediately after the ability resolved, before any turn or
+   * weather bookkeeping.
+   *
+   * Resolving consumes random numbers (shot drift in high seas, the spotter's
+   * scan) — but only on the client that actually resolves. Without carrying the
+   * cursor across, the two sides would roll different weather three rounds
+   * later and diverge for reasons no one could trace back to a shot.
+   */
+  rngCursor: number;
   /** i18n key describing why a rejected action was invalid. */
   error?: string;
+}
+
+/** Extra inputs for `applyAction`. Offline play needs none of them. */
+export interface ApplyOptions {
+  /**
+   * The outcome, as computed by the client that owns the affected board.
+   * When present the engine does not resolve the ability itself — it mirrors
+   * this result instead, because the information needed to derive it is
+   * deliberately not on this machine.
+   */
+  resolution?: Effect[];
+  /**
+   * The RNG cursor the resolving client reported alongside `resolution`.
+   * Adopted verbatim, so both sides draw the same numbers from here on.
+   */
+  rngCursor?: number;
+  /**
+   * The action arrived over the network, already validated by the client that
+   * issued it. Availability checks are skipped.
+   *
+   * Necessary, not lax: our copy of the remote fleet is a phantom, so per-ship
+   * charges and cooldowns we cannot see would produce false rejections — and a
+   * rejected action on one side only is exactly how two clients drift apart.
+   * Rule violations remain visible in the immutable action log.
+   */
+  trusted?: boolean;
 }

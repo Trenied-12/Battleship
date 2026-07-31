@@ -21,6 +21,7 @@ import {
   randomSeed,
   type AbilityId,
   type AbilityTarget,
+  type ApplyOptions,
   type CellIndex,
   type Effect,
   type GadgetId,
@@ -64,6 +65,16 @@ const DEFAULT_TIMING = { stagger: 120, ttl: 900 };
 let overlayId = 0;
 let aiTimer: ReturnType<typeof setTimeout> | null = null;
 
+/**
+ * Where actions go once the store has decided they are legal.
+ *
+ * Offline they are applied on the spot. Online they are handed to the transport
+ * instead and come back through the action log — the round trip is what keeps
+ * the two clients on one timeline, so short-circuiting it "for responsiveness"
+ * would reintroduce exactly the divergence the log exists to prevent.
+ */
+export type Transport = (action: GameAction) => void;
+
 export interface MatchStore {
   state: GameState | null;
   /** The slot the local human plays. Slot 1 is the AI in offline matches. */
@@ -71,6 +82,12 @@ export interface MatchStore {
   difficulty: Difficulty;
   /** Append-only — this is the replay and, later, the network payload. */
   actionLog: GameAction[];
+
+  /** Offline drives the AI; online waits for the other client. */
+  mode: 'offline' | 'online';
+  /** Set while an online move is in flight and the board must not accept input. */
+  awaitingRemote: boolean;
+  transport: Transport | null;
 
   overlays: Overlay[];
   /** True while the AI is deliberating; blocks input without disabling the UI. */
@@ -84,6 +101,21 @@ export interface MatchStore {
   hoverCell: CellIndex | null;
 
   startOffline(difficulty: Difficulty, gadgets: GadgetId[]): void;
+  /** Seats an online match; the transport owns everything after this. */
+  startOnline(config: {
+    gameId: string;
+    seed: number;
+    viewer: PlayerSlot;
+    players: [{ id: string; displayName: string }, { id: string; displayName: string }];
+    gadgets: GadgetId[];
+    transport: Transport;
+  }): void;
+  /**
+   * Applies one entry from the action log — the only way state advances online.
+   * Rejections are surfaced rather than swallowed: online they mean the two
+   * clients disagree about the rules, which is never a cosmetic problem.
+   */
+  applyFromLog(action: GameAction, options: ApplyOptions): boolean;
   submitFleet(ships: PlacedShip[], mines: CellIndex[], decoys: CellIndex[]): void;
   selectAbility(id: AbilityId | null): void;
   setOrientation(o: Orientation): void;
@@ -165,11 +197,11 @@ export const useMatchStore = create<MatchStore>((set, get) => {
   }
 
   /** Applies an action, records it, and plays back what happened. */
-  function dispatch(action: GameAction): boolean {
+  function dispatch(action: GameAction, options: ApplyOptions = {}): boolean {
     const current = get().state;
     if (!current) return false;
 
-    const result = applyAction(current, action);
+    const result = applyAction(current, action, options);
     if (!result.ok) {
       set({ error: result.error ?? 'error.abilityUnavailable' });
       return false;
@@ -187,11 +219,38 @@ export const useMatchStore = create<MatchStore>((set, get) => {
   }
 
   /**
+   * Offline: apply now. Online: hand to the transport and wait for the log.
+   *
+   * The wait is not a limitation, it is the protocol — the opponent's client
+   * has to resolve the shot before anyone can know what happened.
+   */
+  function emit(action: GameAction): boolean {
+    const { mode, transport } = get();
+    if (mode !== 'online') return dispatch(action);
+
+    if (!transport) {
+      set({ error: 'online.disconnected' });
+      return false;
+    }
+    set({
+      awaitingRemote: true,
+      error: null,
+      selectedAbility: null,
+      pendingTargets: [],
+    });
+    transport(action);
+    return true;
+  }
+
+  /**
    * Runs AI turns until control returns to the human. The AI can chain turns by
    * hitting, so this is a loop rather than a single move — with a pause between
    * each so the player can actually follow what happened.
    */
   function scheduleAiTurn(): void {
+    // Guarded here rather than at every call site: online, slot 1 is a person,
+    // and an AI quietly playing their turns would be catastrophic.
+    if (get().mode !== 'offline') return;
     if (aiTimer) clearTimeout(aiTimer);
 
     const { state } = get();
@@ -246,6 +305,9 @@ export const useMatchStore = create<MatchStore>((set, get) => {
     viewer: HUMAN,
     difficulty: 'officer',
     actionLog: [],
+    mode: 'offline',
+    awaitingRemote: false,
+    transport: null,
     overlays: [],
     aiThinking: false,
     error: null,
@@ -272,6 +334,9 @@ export const useMatchStore = create<MatchStore>((set, get) => {
         viewer: HUMAN,
         difficulty,
         actionLog: [],
+        mode: 'offline',
+        transport: null,
+        awaitingRemote: false,
         overlays: [],
         aiThinking: false,
         error: null,
@@ -281,11 +346,63 @@ export const useMatchStore = create<MatchStore>((set, get) => {
       });
     },
 
+    startOnline({ gameId, seed, viewer, players, gadgets, transport }) {
+      if (aiTimer) clearTimeout(aiTimer);
+
+      const state = createGame({
+        id: gameId,
+        seed,
+        players: [
+          {
+            id: players[0].id,
+            displayName: players[0].displayName,
+            // Only our own loadout is known at this point; the opponent's
+            // arrives with their (hidden) placement action.
+            gadgets: viewer === 0 ? gadgets : [],
+          },
+          {
+            id: players[1].id,
+            displayName: players[1].displayName,
+            gadgets: viewer === 1 ? gadgets : [],
+          },
+        ],
+      });
+
+      set({
+        state,
+        viewer,
+        mode: 'online',
+        transport,
+        actionLog: [],
+        awaitingRemote: false,
+        overlays: [],
+        aiThinking: false,
+        error: null,
+        selectedAbility: null,
+        pendingTargets: [],
+        hoverCell: null,
+      });
+    },
+
+    applyFromLog(action, options) {
+      const applied = dispatch(action, options);
+      set({ awaitingRemote: false });
+      return applied;
+    },
+
     submitFleet(ships, mines, decoys) {
-      const { state, difficulty } = get();
+      const { state, difficulty, mode, viewer } = get();
       if (!state) return;
 
-      const humanGadgets = state.players[HUMAN].gadgets;
+      const ownGadgets = state.players[viewer].gadgets;
+
+      if (mode === 'online') {
+        // The fleet itself never travels: the transport writes it to the
+        // player's private document and publishes only the commitment hash.
+        emit({ type: 'placeFleet', player: viewer, ships, mines, decoys, gadgets: ownGadgets });
+        return;
+      }
+
       if (
         !dispatch({
           type: 'placeFleet',
@@ -293,7 +410,7 @@ export const useMatchStore = create<MatchStore>((set, get) => {
           ships,
           mines,
           decoys,
-          gadgets: humanGadgets,
+          gadgets: ownGadgets,
         })
       ) {
         return;
@@ -333,16 +450,24 @@ export const useMatchStore = create<MatchStore>((set, get) => {
     },
 
     targetCell(cell) {
-      const { state, selectedAbility, pendingTargets, orientation, aiThinking } = get();
-      if (!state || state.phase !== 'battle' || aiThinking) return;
-      if (state.activePlayer !== HUMAN) {
+      const {
+        state,
+        selectedAbility,
+        pendingTargets,
+        orientation,
+        aiThinking,
+        awaitingRemote,
+        viewer,
+      } = get();
+      if (!state || state.phase !== 'battle' || aiThinking || awaitingRemote) return;
+      if (state.activePlayer !== viewer) {
         set({ error: 'error.notYourTurn' });
         return;
       }
 
       // No ability selected → the free standard shot.
       if (!selectedAbility) {
-        dispatch({ type: 'fire', player: HUMAN, cell });
+        emit({ type: 'fire', player: viewer, cell });
         if (get().state?.activePlayer === AI) scheduleAiTurn();
         return;
       }
@@ -360,9 +485,9 @@ export const useMatchStore = create<MatchStore>((set, get) => {
           set({ pendingTargets: next, error: null });
           return;
         }
-        dispatch({
+        emit({
           type: 'useAbility',
-          player: HUMAN,
+          player: viewer,
           ability: selectedAbility,
           target: { cells: next.slice(0, needed) },
         });
@@ -373,9 +498,9 @@ export const useMatchStore = create<MatchStore>((set, get) => {
       const target: AbilityTarget = { cell };
       if (def.targeting === 'line') target.orientation = orientation;
 
-      dispatch({
+      emit({
         type: 'useAbility',
-        player: HUMAN,
+        player: viewer,
         ability: selectedAbility,
         target,
       });
@@ -383,15 +508,15 @@ export const useMatchStore = create<MatchStore>((set, get) => {
     },
 
     useAbilityOnOwnShip(id, shipId) {
-      const { state, aiThinking } = get();
-      if (!state || state.phase !== 'battle' || aiThinking) return;
-      dispatch({ type: 'useAbility', player: HUMAN, ability: id, target: { shipId } });
+      const { state, aiThinking, awaitingRemote, viewer } = get();
+      if (!state || state.phase !== 'battle' || aiThinking || awaitingRemote) return;
+      emit({ type: 'useAbility', player: viewer, ability: id, target: { shipId } });
       if (get().state?.activePlayer === AI) scheduleAiTurn();
     },
 
     resign() {
       if (aiTimer) clearTimeout(aiTimer);
-      dispatch({ type: 'resign', player: HUMAN });
+      emit({ type: 'resign', player: get().viewer });
       set({ aiThinking: false });
     },
 
@@ -404,6 +529,9 @@ export const useMatchStore = create<MatchStore>((set, get) => {
       set({
         state: null,
         actionLog: [],
+        mode: 'offline',
+        transport: null,
+        awaitingRemote: false,
         overlays: [],
         aiThinking: false,
         error: null,

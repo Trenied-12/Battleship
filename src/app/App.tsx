@@ -16,15 +16,18 @@ import { useMatchStore } from '@/stores/matchStore';
 import { useMatchView } from '@/stores/useMatchView';
 import { MainMenu, type MenuTarget } from '@/features/menu/MainMenu';
 import { SetupScreen } from '@/features/setup/SetupScreen';
+import { LobbyScreen } from '@/features/lobby/LobbyScreen';
 import { PlacementScreen } from '@/features/placement/PlacementScreen';
 import { BattleScreen } from '@/features/battle/BattleScreen';
 import { ResultScreen } from '@/features/battle/ResultScreen';
+import { useOnlineStore } from '@/stores/onlineStore';
 
-type Route = 'menu' | 'setup';
+type Route = 'menu' | 'setup' | 'onlineSetup' | 'lobby';
 
 export function App() {
   const [route, setRoute] = useState<Route>('menu');
   const [lastSetup, setLastSetup] = useState<{ difficulty: Difficulty; gadgets: GadgetId[] } | null>(null);
+  const [onlineGadgets, setOnlineGadgets] = useState<GadgetId[]>([]);
 
   const phase = useMatchStore((s) => s.state?.phase ?? null);
   const view = useMatchView();
@@ -33,6 +36,7 @@ export function App() {
 
   function handleMenu(target: MenuTarget) {
     if (target === 'play') setRoute('setup');
+    if (target === 'multiplayer') setRoute('onlineSetup');
   }
 
   function handleStart(difficulty: Difficulty, gadgets: GadgetId[]) {
@@ -41,12 +45,14 @@ export function App() {
   }
 
   function backToMenu() {
+    // Leaving also withdraws an unclaimed lobby, so it stops being advertised.
+    void useOnlineStore.getState().leave();
     reset();
     setRoute('menu');
   }
 
   // The active match always wins over menu navigation.
-  const screen = phase ?? (route === 'setup' ? 'setup' : 'menu');
+  const screen = phase ?? route;
 
   return (
     /*
@@ -70,6 +76,21 @@ export function App() {
 
       {screen === 'setup' && (
         <SetupScreen onStart={handleStart} onBack={() => setRoute('menu')} />
+      )}
+
+      {screen === 'onlineSetup' && (
+        <SetupScreen
+          online
+          onStart={(_difficulty, gadgets) => {
+            setOnlineGadgets(gadgets);
+            setRoute('lobby');
+          }}
+          onBack={() => setRoute('menu')}
+        />
+      )}
+
+      {screen === 'lobby' && (
+        <LobbyScreen gadgets={onlineGadgets} onBack={backToMenu} />
       )}
 
       {screen === 'placement' && <PlacementScreen onBack={backToMenu} />}

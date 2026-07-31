@@ -38,20 +38,31 @@ Hier wird aus Schiffe-Versenken *Battleship 2.0*.
 
 ---
 
-## Phase 3 — Firebase Multiplayer ⬜
+## Phase 3 — Firebase Multiplayer 🔨
 
-- ✅ Security Rules, Indizes, Repository-Schicht (vorbereitet)
-- ⬜ Anonyme Auth + Google-Login
-- ⬜ Lobby: Spiel erstellen, per Code beitreten, offene Partien
-- ⬜ Echtzeit-Sync über `onSnapshot` auf die Aktions-Subcollection
-- ⬜ Auflösungsprotokoll: Angreifer feuert → Verteidiger wertet aus
-- ⬜ Commitment-Hash beim Platzieren, Offenlegung am Spielende
-- ⬜ Reconnect: Log nachspielen, Präsenz-Anzeige, Zug-Zeitlimit
+- ✅ Security Rules, Indizes, Repository-Schicht
+- ✅ Anonyme Auth + Google-Verknüpfung (`linkWithPopup`, UID bleibt erhalten)
+- ✅ Lobby: Spiel erstellen, per Code beitreten, offene Partien live
+- ✅ Echtzeit-Sync über `onSnapshot` auf die Aktions-Subcollection
+- ✅ Auflösungsprotokoll: Angreifer feuert → Verteidiger wertet aus
+- ✅ Phantom-Flotte: der Gegner existiert lokal ohne eine einzige Position
+- ✅ Commitment-Hash beim Platzieren
+- ⬜ **Offenlegung am Spielende** — `revealFleet` und `verifyCommitment` sind
+  geschrieben, aber noch nicht am Spielende verdrahtet. Bis dahin ist Betrug
+  nicht nachweisbar, nur strukturell begrenzt
+- ⬜ **Reconnect** — `drain()` spielt den Log zwar von vorn nach, aber die eigene
+  Flotte wird nach einem Reload nicht aus `private/{uid}` zurückgeladen
+  (`loadOwnFleet` existiert, wird nicht aufgerufen)
+- ⬜ Präsenz-Anzeige im Gefecht (Herzschlag läuft bereits, wird nur nicht gezeigt)
+- ⬜ Zug-Zeitlimit
 
-**Risiko:** Der Rundenwechsel über zwei Clients ist die fehleranfälligste Stelle
-des Projekts. Gegenmaßnahme: Die Engine ist deterministisch — beide Seiten
-können ihren Zustands-Hash vergleichen und Divergenz sofort melden, statt sie
-stillschweigend auseinanderlaufen zu lassen.
+**Risiko, das sich bestätigt hat:** Der Rundenwechsel über zwei Clients ist die
+fehleranfälligste Stelle. Zwei Divergenzen wären ohne Test still geblieben — der
+RNG-Cursor (nur der Verteidiger verbraucht beim Auflösen Zufall) und die
+Buchhaltung des Angreifers auf der eigenen Seite (Salven-Abklingzeit,
+Sonarimpuls), die im übersprungenen `resolve` steckte. Beides fängt jetzt
+`online.test.ts` ab, indem es zwei getrennte Clients eine volle Partie
+durchspielen lässt und nach **jedem** Zug den Zustand vergleicht.
 
 ---
 

@@ -16,4 +16,5 @@ export { createGame, cloneState, otherSlot, emptyStats } from './state';
 export type { GameConfig, PlayerConfig } from './state';
 export { fleetDestroyed, isResolved } from './combat';
 export type { AbilityContext } from './combat';
+export { applyResolution, phantomFleet } from './resolution';
 export { createRng, randomSeed, nextInt, nextFloat, pick, shuffle } from './rng';

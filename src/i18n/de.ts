@@ -40,6 +40,7 @@ export const de = {
     loadoutHint: 'Wähle genau {count} Gadgets. Mehr Besitz bedeutet mehr Auswahl — nie mehr Macht.',
     selected: '{n} von {max} gewählt',
     start: 'Flotte aufstellen',
+    startOnline: 'Weiter zur Lobby',
     locked: 'Ab Stufe {level}',
     notOwned: 'Nicht freigeschaltet',
   },
@@ -261,6 +262,64 @@ export const de = {
     motion: 'Animationen',
     on: 'An',
     off: 'Aus',
+  },
+
+  online: {
+    title: 'Online-Duell',
+    subtitle: 'Gefecht gegen einen echten Gegner',
+
+    connecting: 'Verbindung wird aufgebaut …',
+    unavailable: 'Diese Version läuft ohne Serververbindung — nur Offline-Gefechte.',
+
+    callSign: 'Rufzeichen',
+    anonymousHint: 'Dieses Konto lebt nur in diesem Browser.',
+    secureAccount: 'Konto sichern',
+    secureAccountHint:
+      'Mit Google verknüpfen — Fortschritt bleibt erhalten und gilt auf jedem Gerät.',
+    linked: 'Konto gesichert',
+
+    host: 'Gefecht eröffnen',
+    hostDesc: 'Du bekommst einen Code, den dein Gegner eingibt.',
+    hostAction: 'Eröffnen',
+    listed: 'Öffentlich auflisten',
+    listedHint: 'Sonst kommt nur herein, wer den Code kennt.',
+
+    joinTitle: 'Gefecht beitreten',
+    joinDesc: 'Code vom Gastgeber eingeben.',
+    codeLabel: 'Beitrittscode',
+    joinAction: 'Beitreten',
+
+    openMatches: 'Offene Gefechte',
+    noOpenMatches: 'Gerade wartet niemand. Eröffne selbst eines.',
+    hostedBy: 'von {name}',
+
+    waiting: 'Warte auf Gegner',
+    waitingHint: 'Gib diesen Code weiter. Sobald jemand beitritt, geht es los.',
+    yourCode: 'Dein Code',
+    copy: 'Kopieren',
+    copied: 'Kopiert',
+
+    opponentOnline: 'Gegner verbunden',
+    opponentAway: 'Gegner offline',
+    waitingForOpponent: 'Gegner ist am Zug …',
+    resolving: 'Auswertung läuft …',
+    leave: 'Gefecht verlassen',
+
+    signInFailed: 'Anmeldung fehlgeschlagen. Später erneut versuchen.',
+    profileFailed: 'Profil konnte nicht geladen werden.',
+    linkFailed: 'Verknüpfung fehlgeschlagen.',
+    accountInUse: 'Dieses Google-Konto gehört bereits zu einem anderen Spielstand.',
+    hostFailed: 'Gefecht konnte nicht eröffnet werden.',
+    publishFailed: 'Zug konnte nicht übertragen werden.',
+    disconnected: 'Keine Verbindung zum Gefecht.',
+    desync: 'Die Clients sind auseinandergelaufen. Das Gefecht ist ungültig.',
+
+    join: {
+      notFound: 'Kein Gefecht mit diesem Code.',
+      full: 'Dieses Gefecht ist bereits voll.',
+      own: 'Das ist dein eigenes Gefecht.',
+      failed: 'Beitritt fehlgeschlagen.',
+    },
   },
 } as const;
 

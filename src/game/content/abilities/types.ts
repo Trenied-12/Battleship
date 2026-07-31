@@ -55,6 +55,19 @@ export interface AbilityDefinition {
   /** Non-energy requirements: cooldowns, a surviving ship, a free charge. */
   available(ctx: AbilityContext): AbilityAvailability;
 
+  /**
+   * Bookkeeping on the ACTING player's own side: charges spent, cooldowns armed.
+   *
+   * Separate from `resolve` because of online play. An attacking client never
+   * resolves its own attack — it cannot, the enemy board is not on this
+   * machine — so anything hidden inside `resolve` would silently fail to
+   * happen for the attacker. `commit` runs on both paths, always, right after
+   * the energy is paid.
+   *
+   * Rule of thumb: touches `ctx.attacker` and nothing else → it belongs here.
+   */
+  commit?(ctx: AbilityContext, target: AbilityTarget): void;
+
   /** Applies the ability. Mutates `ctx.state`, appends to `ctx.effects`. */
   resolve(ctx: AbilityContext, target: AbilityTarget): void;
 }
