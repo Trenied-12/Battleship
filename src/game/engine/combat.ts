@@ -17,6 +17,7 @@ import type {
   PlayerSlot,
   PlayerState,
   RngState,
+  Ship,
   ShotResult,
 } from './types';
 
@@ -165,30 +166,23 @@ export function resolveImpact(
     return 'miss';
   }
 
+  // ── Cloaking shield: the charge the defender paid for eats this hit ──────
+  //
+  // Reported to the attacker as a plain miss, and the absorb effect is stripped
+  // for them by projectEffects. Telling them "your shot was blocked" would hand
+  // over the one thing the shield is bought to hide: that a ship is here.
+  if (ship.shieldCharges > 0) {
+    ship.shieldCharges -= 1;
+    return absorbImpact(ctx, ship, cell, driftedFrom);
+  }
+
   // ── Reinforced hull: the first hit on this ship is shrugged off ──────────
   if (
     defender.gadgets.includes('reinforcedHull') &&
     ship.armorAbsorbed === 0 &&
     ship.hits.length === 0
   ) {
-    ship.armorAbsorbed += 1;
-    attacker.intel.marks[cell] = 'miss';
-    attacker.stats.misses += 1;
-    attacker.stats.currentHitStreak = 0;
-    ctx.effects.push({
-      kind: 'armorAbsorb',
-      owner: defender.slot,
-      shipId: ship.id,
-      cell,
-    });
-    ctx.effects.push({
-      kind: 'shot',
-      by: attacker.slot,
-      cell,
-      result: 'miss',
-      driftedFrom,
-    });
-    return 'miss';
+    return absorbImpact(ctx, ship, cell, driftedFrom);
   }
 
   // ── Hit ──────────────────────────────────────────────────────────────────
@@ -200,13 +194,23 @@ export function resolveImpact(
     attacker.stats.currentHitStreak,
   );
 
-  const sunk = ship.hits.length >= ship.size;
+  /*
+   * Absorbed shots count towards sinking.
+   *
+   * They must. An absorbed hit marks the cell as a miss on the attacker's
+   * board, and a cell marked miss can never be fired at again — the standard
+   * shot refuses it, artillery skips it, the torpedo runs straight through.
+   * With `hits.length >= size` as the condition, a single absorb therefore made
+   * the ship permanently unsinkable: one of its cells could no longer be
+   * reached, so the count could never be completed. A fleet with reinforced
+   * hulls could not be beaten at all.
+   *
+   * Counting the absorb keeps the protection meaningful — the attacker still
+   * loses the hit confirmation, the follow-up shot and the streak — while the
+   * hull goes down after the same number of shots as any other.
+   */
+  const sunk = isFinished(ship);
   if (sunk) {
-    ship.sunk = true;
-    // A sunk ship surfaces, so a dive can no longer shield the wreck.
-    ship.submergedUntil = null;
-    attacker.stats.shipsSunk += 1;
-    for (const c of ship.cells) attacker.intel.marks[c] = 'sunk';
     ctx.effects.push({
       kind: 'shot',
       by: attacker.slot,
@@ -215,12 +219,7 @@ export function resolveImpact(
       shipId: ship.id,
       driftedFrom,
     });
-    ctx.effects.push({
-      kind: 'shipSunk',
-      owner: defender.slot,
-      shipId: ship.id,
-      cells: ship.cells,
-    });
+    sinkShip(ctx, ship);
   } else {
     attacker.intel.marks[cell] = 'hit';
     ctx.effects.push({
@@ -240,6 +239,77 @@ export function resolveImpact(
 
   if (options.canEarnExtraTurn) ctx.earnedExtraTurn = true;
   return sunk ? 'sunk' : 'hit';
+}
+
+/**
+ * Every cell of this hull has now been shot at, whether it connected or was
+ * swallowed by armour.
+ *
+ * Absorbed shots have to count. An absorbed hit marks the cell as a miss on
+ * the attacker's board, and a cell marked miss can never be fired at again —
+ * the standard shot refuses it, artillery skips it, the torpedo runs straight
+ * through. Counting only real hits therefore made a protected ship
+ * *permanently unsinkable*: one of its cells was unreachable forever, so the
+ * tally could never be completed and a fleet with reinforced hulls could not
+ * be beaten at all.
+ *
+ * The protection stays worth its price: the attacker loses the hit
+ * confirmation, the follow-up shot and the streak. They just do not lose the
+ * ability to finish the job.
+ */
+function isFinished(ship: { hits: CellIndex[]; armorAbsorbed: number; size: number }): boolean {
+  return ship.hits.length + ship.armorAbsorbed >= ship.size;
+}
+
+/** Puts a hull on the sea floor and tells everyone about it. */
+function sinkShip(ctx: AbilityContext, ship: Ship): void {
+  ship.sunk = true;
+  // A sunk ship surfaces, so a dive can no longer shield the wreck.
+  ship.submergedUntil = null;
+  ship.shieldCharges = 0;
+  ctx.attacker.stats.shipsSunk += 1;
+  for (const c of ship.cells) ctx.attacker.intel.marks[c] = 'sunk';
+  ctx.effects.push({
+    kind: 'shipSunk',
+    owner: ctx.defender.slot,
+    shipId: ship.id,
+    cells: ship.cells,
+  });
+}
+
+/**
+ * A protection swallowed this hit.
+ *
+ * Reported to the attacker as a plain miss — telling them the shot was blocked
+ * would hand over exactly what the armour is there to hide. The sink check
+ * still runs, because this cell has now been spent and cannot be revisited.
+ */
+function absorbImpact(
+  ctx: AbilityContext,
+  ship: Ship,
+  cell: CellIndex,
+  driftedFrom: CellIndex | undefined,
+): ShotResult {
+  const { attacker, defender } = ctx;
+
+  ship.armorAbsorbed += 1;
+  attacker.intel.marks[cell] = 'miss';
+  attacker.stats.misses += 1;
+  attacker.stats.currentHitStreak = 0;
+
+  ctx.effects.push({ kind: 'armorAbsorb', owner: defender.slot, shipId: ship.id, cell });
+  ctx.effects.push({
+    kind: 'shot',
+    by: attacker.slot,
+    cell,
+    result: 'miss',
+    driftedFrom,
+  });
+
+  // The armour held, but there was nothing left to hold together.
+  if (isFinished(ship)) sinkShip(ctx, ship);
+
+  return 'miss';
 }
 
 /**

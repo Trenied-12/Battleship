@@ -70,8 +70,12 @@ zuerst schießt. `balance.test.ts` hält den Wert dauerhaft in einem Korridor.
   meldet einen Bruch als ungültige Partie
 - ✅ Reconnect: eigene Flotte wird aus `private/{uid}` zurückgeladen, der Log
   von vorn nachgespielt
-- ⬜ Präsenz-Anzeige im Gefecht (Herzschlag läuft, wird nur nicht angezeigt)
-- ⬜ Zug-Zeitlimit
+- ✅ Präsenz-Anzeige und Zuguhr im Gefecht
+- ⬜ **Zug-Zeitlimit mit Konsequenz.** Die Uhr läuft und meldet Überschreitung,
+  aber niemand kann den Sieg beanspruchen. Ein Anspruch müsste eine Aufgabe im
+  Namen des Gegners schreiben — ohne Server ist das ein Betrugsvektor, den
+  jeder Client sofort auslösen könnte. Machbar wäre eine Prüfung über die
+  Server-Zeitstempel im Log; das ist Arbeit für eine eigene Sitzung
 - ⬜ **Ungetestet:** ein echter Beitritt mit zwei getrennten Konten. Aus einem
   Browser heraus teilen sich beide Tabs dieselbe anonyme UID
 
@@ -103,23 +107,31 @@ sofort Bedeutung gibt.
 
 - ✅ Profil mit Level, Münzen und Lebenszeit-Statistiken
 - ✅ Trefferquote, Siegquote, Serien, Lieblingswaffe, schnellster Sieg
+- ✅ ELO (K=32, verdoppelt in den ersten 10 Partien zur Einstufung)
+- ✅ Globale Rangliste über die denormalisierte Projektion
+- ✅ Ergebnis eines Online-Duells wird per Transaktion aufs Konto gebucht
 - ⬜ Anzeigename frei wählbar (aktuell aus der UID abgeleitetes Rufzeichen)
-- ⬜ Statistiken nach Firestore synchronisieren — bisher nur lokal
-- ⬜ Globale, Freundes- und Saison-Rangliste
-- ⬜ ELO-Berechnung (K=32, Konstanten stehen bereits)
-- ⬜ Freundessystem: Anfragen, Duelle
+- ⬜ Freundes- und Saison-Rangliste, Freundessystem
+- ⬜ **Offline-Fortschritt bleibt offline.** Die Security Rules begrenzen jeden
+  Schreibvorgang auf eine Partie (max. 150 Münzen, ±64 ELO, ein Sieg). Das ist
+  Absicht — eine Regel kann „ich habe 50 Partien im Zug gespielt" nicht von
+  „ich habe localStorage editiert" unterscheiden. Ein Massen-Upload braucht
+  einen Server, der mitzählt (ADR-004)
 
 ---
 
-## Phase 5 — Replays ⬜
+## Phase 5 — Replays ✅
 
-- ⬜ Replay am Spielende schreiben (Log + Offenlegung)
-- ⬜ Player: Play/Pause, Schritt vor/zurück, 0,5×–4× Tempo, Sprungmarken
-- ⬜ Teilen über Link
+- ✅ Aufzeichnung am Spielende, lokal gespeichert (die letzten 12)
+- ✅ Player: Play/Pause, Schritt vor/zurück, Zeitleiste, 0,5×–4× Tempo
+- ✅ Funktioniert auch für Online-Partien: jede Aktion trägt die Auflösung mit
+  sich, mit der sie damals gewertet wurde
+- ⬜ Teilen über Link (`replays/{gameId}` in Firestore ist vorbereitet, das
+  Veröffentlichen fehlt)
 
-**Aufwand weiterhin niedrig**, weil Architektur und Datenformat stehen: Ein
-Replay ist das Aktions-Log durch dieselbe Engine. Der Online-Modus schreibt das
-Log bereits vollständig nach Firestore — es fehlt der Abspieler, nicht die Daten.
+Die Architektur hat gehalten, was sie versprach: Der Abspieler ruft
+`replayTo(replay, step)` und rendert das Ergebnis — es gibt keine zweite
+Spiellogik und kein eigenes Replay-Format.
 
 ---
 
@@ -128,27 +140,41 @@ Log bereits vollständig nach Firestore — es fehlt der Abspieler, nicht die Da
 - ✅ **Seekriegsakademie**: jede Fähigkeit mit Kosten und Wirkung, jedes Wetter,
   jedes Gadget, jede Schiffsklasse — direkt aus den Registries erzeugt, damit
   sie nicht veralten kann
-- ⬜ Sound-Design (Web Audio, Mixer, stumm-schaltbar) — der Schalter im Menü
-  existiert und speichert, es hängt nur noch nichts daran
+- ✅ **Sound**, vollständig synthetisiert (Web Audio, keine Audiodateien): Treffer,
+  Fehlschuss, Versenkung, Mine, Radar-Sweep, Torpedo, Wetter, Sieg, Niederlage.
+  Hängt am selben Effekt-Strom wie die Animationen, respektiert den Schalter im
+  Menü und ist stumm, wenn der Browser kein Audio erlaubt
 - ⬜ Haptik auf Mobilgeräten
-- ⬜ Mobile-Feinschliff: Ein-Brett-Ansicht mit Wischgeste
-- ⬜ Erklär-Overlay beim allerersten Gefecht
+- ⬜ Mobile-Feinschliff: Wischgeste statt Umschalt-Knöpfen
+- ⬜ Erklär-Overlay beim allerersten Gefecht (die Akademie deckt das Wissen ab,
+  aber niemand liest sie ungefragt)
 - ⬜ Barrierefreiheit: Tastaturspiel, ARIA-Ansagen, Farbenblindheits-Palette
 - ⬜ Performance-Budget, Lighthouse-Lauf
 
 ---
 
-## Phase 8 — Seasons ⬜
+## Phase 8 — Seasons 🔨
 
+- ✅ **Season 1: „Tarnschild"** — 3 Energie legen einen Schild auf ein Schiff,
+  der nächste Treffer darauf wird geschluckt und dem Gegner als „daneben"
+  gemeldet. Zweimal pro Gefecht
+- ✅ Season-Struktur (`content/seasons.ts`): Fähigkeiten tragen `season: n`,
+  Hotbar und Akademie blenden sie automatisch ein
 - ⬜ Saison-Rollover, Rangliste zurücksetzen, Belohnungen
-- ⬜ Abstimmung über die neue Fähigkeit
-- ⬜ Season 1: „Tarnschild" — ein Schiff absorbiert einen Treffer
+- ⬜ Abstimmung über die nächste Fähigkeit
 
-Die Registry-Architektur trägt das weiterhin (eine Datei, eine Zeile), und die
-Seiten der Akademie ziehen automatisch nach. Bewusst **nicht** angefangen:
-„Tarnschild" braucht ein neues Feld am Schiff und einen Eingriff in
-`resolveImpact` — also genau in den Pfad, durch den jeder Schuss läuft. Das
-gehört an den Anfang einer Sitzung mit Zeit für Tests, nicht ans Ende.
+Der Registry-Anspruch hat sich bestätigt: eine Datei, eine Registry-Zeile, zwei
+i18n-Einträge — Hotbar, Akademie, KI und Statistik zogen ohne eine Änderung nach.
+
+**Was die Umsetzung zusätzlich zutage gefördert hat:** Der Eingriff in
+`resolveImpact` legte einen bestehenden, schwerwiegenden Fehler offen. Ein
+geschluckter Treffer markiert sein Feld als „daneben", und ein solches Feld ist
+danach dauerhaft unbeschießbar — der Standardschuss verweigert es, Artillerie
+überspringt es, der Torpedo läuft hindurch. Weil ein Schiff nur sinkt, wenn
+*alle* Felder getroffen sind, war jedes Schiff mit dem Gadget „Verstärkter
+Rumpf" **unversenkbar**. Aufgefallen war es nie, weil die KI dieses Gadget nicht
+ausrüstet. Geschluckte Schüsse zählen jetzt zur Versenkungsschwelle; drei Tests
+halten das fest.
 
 ---
 

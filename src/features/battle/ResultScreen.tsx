@@ -17,6 +17,8 @@ import { Button } from '@/components/ui/Button';
 import { Readout } from '@/components/ui/Panel';
 import { useMatchStore } from '@/stores/matchStore';
 import { useProgressionStore, type MatchRecord } from '@/stores/progressionStore';
+import { useReplayStore } from '@/stores/replayStore';
+import { buildReplay } from '@/game/replay';
 
 export function ResultScreen({
   view,
@@ -42,8 +44,25 @@ export function ResultScreen({
   // so a re-render or a Strict Mode double-invoke cannot pay the reward twice.
   useEffect(() => {
     if (!state || state.phase !== 'finished') return;
+
+    const { mode, replayLog } = useMatchStore.getState();
+    // Watching a recording reaches the end state too. It must not pay out a
+    // second time, and it must not record itself as a new match.
+    if (mode === 'replay') return;
+
     const outcome = readOutcome(state, view.me.slot);
     setRecord(useProgressionStore.getState().recordMatch(state.id, outcome));
+
+    // Written here rather than in a store, because this is the one place that
+    // knows a match is over AND still has the whole log in hand. `save` keys on
+    // the match id, so a second mount overwrites instead of duplicating.
+    useReplayStore.getState().save(
+      buildReplay(state, replayLog, {
+        mode,
+        viewer: view.me.slot,
+        finishedAt: Date.now(),
+      }),
+    );
   }, [state, view.me.slot]);
 
   const level = levelProgress(xp);

@@ -11,9 +11,11 @@
 
 import type { AbilityContext } from '../../engine/combat';
 import type { AbilityId, GadgetId } from '../../engine/types';
+import { seasonUnlocked } from '../seasons';
 import { artillery, salvo, shot, torpedo } from './attack';
 import { dive, repair, smoke } from './defense';
 import { radar, recon } from './intel';
+import { cloakShield } from './seasons';
 import type { AbilityAvailability, AbilityDefinition, AbilityRegistry } from './types';
 
 export const ABILITIES: AbilityRegistry = {
@@ -26,6 +28,7 @@ export const ABILITIES: AbilityRegistry = {
   dive,
   smoke,
   repair,
+  cloakShield,
 };
 
 export const ABILITY_IDS = Object.keys(ABILITIES) as AbilityId[];
@@ -40,8 +43,9 @@ export const SPECIAL_ABILITY_IDS = ABILITY_IDS.filter((id) => id !== 'shot');
  */
 export function availableAbilityIds(gadgets: GadgetId[]): AbilityId[] {
   return SPECIAL_ABILITY_IDS.filter((id) => {
-    const required = ABILITIES[id].requiresGadget;
-    return !required || gadgets.includes(required);
+    const def = ABILITIES[id];
+    if (!seasonUnlocked(def.season)) return false;
+    return !def.requiresGadget || gadgets.includes(def.requiresGadget);
   });
 }
 
@@ -61,6 +65,11 @@ export function checkAbility(
   ctx: AbilityContext,
 ): AbilityAvailability {
   const def = getAbility(id);
+
+  // An ability from a season that has not started yet does not exist at all.
+  if (!seasonUnlocked(def.season)) {
+    return { ok: false, reason: 'ability.notInSeason' };
+  }
 
   // Gadget-granted abilities simply do not exist without the gadget.
   if (def.requiresGadget && !ctx.attacker.gadgets.includes(def.requiresGadget)) {

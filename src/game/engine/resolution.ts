@@ -43,6 +43,7 @@ export function phantomFleet(slot: PlayerSlot): Ship[] {
     submergedUntil: null,
     lastSalvoRound: null,
     armorAbsorbed: 0,
+    shieldCharges: 0,
   }));
 }
 
@@ -87,7 +88,8 @@ export function applyResolution(
               attacker.stats.longestHitStreak,
               attacker.stats.currentHitStreak,
             );
-            if (effect.result === 'sunk') attacker.stats.shipsSunk += 1;
+            // The kill is counted on the shipSunk effect instead, because a
+            // hull can also go down on an absorbed shot that reports a miss.
             if (options.canEarnExtraTurn) ctx.earnedExtraTurn = true;
             break;
 
@@ -129,11 +131,15 @@ export function applyResolution(
         if (ship) {
           ship.sunk = true;
           ship.submergedUntil = null;
+          ship.shieldCharges = 0;
           // The phantom learns its position now, and only now.
           ship.cells = effect.cells.slice();
           ship.hits = effect.cells.slice();
         }
         for (const cell of effect.cells) attacker.intel.marks[cell] = 'sunk';
+        // Counted here rather than on the shot, so an absorbed final shot —
+        // which reports a miss — still registers the kill.
+        attacker.stats.shipsSunk += 1;
         break;
       }
 
@@ -189,6 +195,17 @@ export function applyResolution(
       case 'armorAbsorb': {
         const ship = defender.ships.find((s) => s.id === effect.shipId);
         if (ship) ship.armorAbsorbed += 1;
+        break;
+      }
+
+      case 'shield': {
+        // Only ever reaches us for our own ships — projectEffects strips it
+        // for the opponent. Mirrored anyway so a future caller cannot end up
+        // with a shield that exists on one client and not the other.
+        const ship = ctx.state.players[effect.owner].ships.find(
+          (s) => s.id === effect.shipId,
+        );
+        if (ship) ship.shieldCharges = effect.charges;
         break;
       }
 

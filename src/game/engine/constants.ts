@@ -120,7 +120,20 @@ export const ABILITY_COSTS = {
   dive: 0, // once per submarine
   smoke: 0, // capped per match, see SMOKE_USES_PER_MATCH
   repair: 2, // gadget-granted, still costs energy so it is not free value
+  cloakShield: 3, // Season 1
 } as const;
+
+/** Hits one raised cloaking shield swallows. */
+export const CLOAK_SHIELD_CHARGES = 1;
+/**
+ * Shields per match.
+ *
+ * Two, matching the smoke screen. A defensive charge that can be spammed turns
+ * the endgame into attrition — the attacker keeps landing hits that do nothing
+ * and cannot tell why, which is the least readable failure state the board can
+ * be in.
+ */
+export const CLOAK_SHIELD_USES_PER_MATCH = 2;
 
 export const RADAR_RADIUS = 1; // 3×3
 export const RADAR_RADIUS_WITH_CRUISER = 2; // 5×5 while a cruiser survives

@@ -21,6 +21,8 @@ import { CodexScreen } from '@/features/codex/CodexScreen';
 import { ProfileScreen } from '@/features/profile/ProfileScreen';
 import { AchievementsScreen } from '@/features/profile/AchievementsScreen';
 import { ShopScreen } from '@/features/shop/ShopScreen';
+import { ReplayScreen } from '@/features/replay/ReplayScreen';
+import { LeaderboardScreen } from '@/features/leaderboard/LeaderboardScreen';
 import { PlacementScreen } from '@/features/placement/PlacementScreen';
 import { BattleScreen } from '@/features/battle/BattleScreen';
 import { ResultScreen } from '@/features/battle/ResultScreen';
@@ -35,7 +37,9 @@ type Route =
   | 'codex'
   | 'profile'
   | 'achievements'
-  | 'shop';
+  | 'shop'
+  | 'replays'
+  | 'leaderboard';
 
 export function App() {
   const [route, setRoute] = useState<Route>('menu');
@@ -58,6 +62,8 @@ export function App() {
     if (target === 'profile' || target === 'stats') setRoute('profile');
     if (target === 'achievements') setRoute('achievements');
     if (target === 'shop') setRoute('shop');
+    if (target === 'replays') setRoute('replays');
+    if (target === 'leaderboard') setRoute('leaderboard');
   }
 
   function handleStart(difficulty: Difficulty, gadgets: GadgetId[]) {
@@ -126,6 +132,10 @@ export function App() {
       {screen === 'achievements' && <AchievementsScreen onBack={() => setRoute('menu')} />}
 
       {screen === 'shop' && <ShopScreen onBack={() => setRoute('menu')} />}
+
+      {screen === 'replays' && <ReplayScreen onBack={() => setRoute('menu')} />}
+
+      {screen === 'leaderboard' && <LeaderboardScreen onBack={() => setRoute('menu')} />}
 
       {screen === 'placement' && <PlacementScreen onBack={backToMenu} />}
 

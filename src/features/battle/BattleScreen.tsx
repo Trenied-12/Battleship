@@ -34,6 +34,7 @@ import { useUiStore } from '@/stores/uiStore';
 import { Board, type CellVisual } from './Board';
 import { EffectLayer } from './EffectLayer';
 import { AbilityBar } from './AbilityBar';
+import { OnlineStatus } from './OnlineStatus';
 import {
   BattleLog,
   EnemyFleetStatus,
@@ -203,6 +204,8 @@ export function BattleScreen({ onExit }: { onExit: () => void }) {
         <span className="font-mono text-xs text-ink-faint">
           {t('battle.round')} {view.round} · {t('battle.turn')} {view.turn}
         </span>
+
+        <OnlineStatus />
 
         <div className="ml-auto flex items-center gap-2">
           <Button size="sm" variant="ghost" onClick={() => setConfirmResign(true)}>

@@ -119,8 +119,18 @@ export function FleetStatus({
               ))}
             </div>
             {ship.submergedUntil !== null && (
-              <span className="shrink-0 text-[0.6rem] text-sonar" title="Getaucht">
+              <span className="shrink-0 text-[0.6rem] text-sonar" title={t('battle.submerged')}>
                 ≈
+              </span>
+            )}
+            {/* Where the player checks that the energy they spent is still
+                sitting on the hull they put it on. */}
+            {ship.shieldCharges > 0 && (
+              <span
+                className="shrink-0 text-[0.6rem] text-friendly"
+                title={t('battle.shielded')}
+              >
+                🛡
               </span>
             )}
             {revealed && !ship.sunk && ratio > 0 && (

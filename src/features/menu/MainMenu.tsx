@@ -44,8 +44,8 @@ const ENTRIES: Entry[] = [
   { id: 'stats', icon: '📊' },
   { id: 'achievements', icon: '🏅' },
   { id: 'shop', icon: '🔩' },
-  { id: 'leaderboard', icon: '🏆', phase: 4 },
-  { id: 'replays', icon: '⏪', phase: 5 },
+  { id: 'replays', icon: '⏪' },
+  { id: 'leaderboard', icon: '🏆' },
 ];
 
 export function MainMenu({ onSelect }: { onSelect: (target: MenuTarget) => void }) {

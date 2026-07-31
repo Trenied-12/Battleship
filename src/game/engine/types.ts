@@ -55,6 +55,15 @@ export interface Ship extends PlacedShip {
   lastSalvoRound: number | null;
   /** Hits absorbed by the `reinforcedHull` gadget. */
   armorAbsorbed: number;
+  /**
+   * Hits the cloaking shield will still swallow (Season 1).
+   *
+   * Separate from `armorAbsorbed` on purpose: that one is a passive property of
+   * the gadget and only ever applies to an undamaged hull, while this is a
+   * charge the player spent energy on and can put on a ship that is already
+   * taking fire.
+   */
+  shieldCharges: number;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -70,7 +79,8 @@ export type AbilityId =
   | 'salvo' // battleship: 3 simultaneous impacts
   | 'dive' // submarine: untargetable for 2 rounds
   | 'smoke' // ship: blocks enemy radar for 3 rounds
-  | 'repair'; // granted by the emergencyRepair gadget
+  | 'repair' // granted by the emergencyRepair gadget
+  | 'cloakShield'; // Season 1: one ship swallows the next hit
 
 export type WeatherId =
   | 'clear'
@@ -300,6 +310,8 @@ export type Effect =
   | { kind: 'dive'; owner: PlayerSlot; shipId: string; until: number }
   | { kind: 'surface'; owner: PlayerSlot; shipId: string }
   | { kind: 'armorAbsorb'; owner: PlayerSlot; shipId: string; cell: CellIndex }
+  /** A cloaking shield was raised. Owner-only — it names one of their ships. */
+  | { kind: 'shield'; owner: PlayerSlot; shipId: string; charges: number }
   | { kind: 'repair'; owner: PlayerSlot; shipId: string; cell: CellIndex }
   | { kind: 'turnSkipped'; player: PlayerSlot; reason: string }
   | { kind: 'turnChanged'; player: PlayerSlot; round: number }

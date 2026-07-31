@@ -266,6 +266,7 @@ export function hydrateShip(placed: PlacedShip): Ship {
     submergedUntil: null,
     lastSalvoRound: null,
     armorAbsorbed: 0,
+    shieldCharges: 0,
   };
 }
 

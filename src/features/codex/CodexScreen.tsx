@@ -31,6 +31,7 @@ const ABILITY_ORDER = [
   'salvo',
   'dive',
   'smoke',
+  'cloakShield',
   'repair',
 ] as const;
 
@@ -121,6 +122,11 @@ export function CodexScreen({ onBack }: { onBack: () => void }) {
                   <p className="mt-0.5 text-[0.75rem] leading-snug text-ink-dim">
                     {t(`ability.${id}Desc`)}
                   </p>
+                  {def.season !== undefined && (
+                    <p className="mt-1 font-mono text-[0.6rem] text-friendly">
+                      {t('codex.seasonAbility', { n: def.season })}
+                    </p>
+                  )}
                   {def.requiresGadget && (
                     <p className="mt-1 font-mono text-[0.6rem] text-warn">
                       {t('codex.requiresGadget', { gadget: `gadget.${def.requiresGadget}` })}

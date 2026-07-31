@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Match orchestration.
  *
  * The store owns *when* things happen — the engine owns *what* happens. Every
@@ -12,6 +12,7 @@
 import { create } from 'zustand';
 import {
   applyAction,
+  applyAll,
   autoPlaceFleet,
   autoPlaceLoadout,
   createGame,
@@ -32,6 +33,9 @@ import {
   type PlayerSlot,
 } from '@/game/engine';
 import { ABILITIES, checkAbility } from '@/game/content/abilities';
+import type { ReplayEntry } from '@/game/replay';
+import { playSfx, type SfxName } from '@/services/audio/sfx';
+import { useUiStore } from './uiStore';
 import { AI_PRESETS, chooseAction, type Difficulty } from '@/game/ai/opponent';
 import type { AbilityContext } from '@/game/engine';
 
@@ -65,6 +69,22 @@ const DEFAULT_TIMING = { stagger: 120, ttl: 900 };
 let overlayId = 0;
 let aiTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** The starting position of a recorded match, rebuilt from its header. */
+function replayGame(replay: {
+  id: string;
+  seed: number;
+  players: [{ id: string; displayName: string }, { id: string; displayName: string }];
+}): GameState {
+  return createGame({
+    id: replay.id,
+    seed: replay.seed,
+    players: [
+      { id: replay.players[0].id, displayName: replay.players[0].displayName },
+      { id: replay.players[1].id, displayName: replay.players[1].displayName },
+    ],
+  });
+}
+
 /**
  * Where actions go once the store has decided they are legal.
  *
@@ -82,12 +102,34 @@ export interface MatchStore {
   difficulty: Difficulty;
   /** Append-only — this is the replay and, later, the network payload. */
   actionLog: GameAction[];
+  /**
+   * The same log, plus the answer each action was resolved with.
+   *
+   * Online, an attack cannot be re-resolved after the fact — the enemy fleet
+   * was never on this machine. Keeping the resolution alongside the action is
+   * what makes a stored replay replayable at all, and it is exactly the same
+   * pair the engine already accepts.
+   */
+  replayLog: ReplayEntry[];
 
-  /** Offline drives the AI; online waits for the other client. */
-  mode: 'offline' | 'online';
+  /**
+   * Offline drives the AI, online waits for the other client, replay is driven
+   * by the transport bar and accepts no input at all.
+   */
+  mode: 'offline' | 'online' | 'replay';
   /** Set while an online move is in flight and the board must not accept input. */
   awaitingRemote: boolean;
   transport: Transport | null;
+
+  /** Playback position: how many actions of `replaySource` have been applied. */
+  replayCursor: number;
+  /** The recording being watched, kept so a jump can rebuild from turn zero. */
+  replaySource: {
+    id: string;
+    seed: number;
+    players: [{ id: string; displayName: string }, { id: string; displayName: string }];
+    actions: GameAction[];
+  } | null;
 
   overlays: Overlay[];
   /** True while the AI is deliberating; blocks input without disabling the UI. */
@@ -101,6 +143,25 @@ export interface MatchStore {
   hoverCell: CellIndex | null;
 
   startOffline(difficulty: Difficulty, gadgets: GadgetId[]): void;
+  /**
+   * Loads a finished match for playback.
+   *
+   * A replay is not a recording — it is the action log fed through the same
+   * engine that produced it in the first place. That is why the animations,
+   * the battle log and the statistics panel all work here without a single
+   * line of replay-specific code (ADR-002).
+   */
+  startReplay(replay: {
+    id: string;
+    seed: number;
+    players: [{ id: string; displayName: string }, { id: string; displayName: string }];
+    actions: GameAction[];
+  }): void;
+  /** Applies the next action, animations and all. Returns false at the end. */
+  replayStep(): boolean;
+  /** Rebuilds from the start and fast-forwards, without playing effects. */
+  replayJump(index: number): void;
+
   /** Seats an online match; the transport owns everything after this. */
   startOnline(config: {
     gameId: string;
@@ -164,6 +225,13 @@ export const useMatchStore = create<MatchStore>((set, get) => {
       const at = delay;
       setTimeout(() => {
         set((s) => ({ overlays: [...s.overlays, overlay] }));
+
+        // Read at playback time, not when the batch was queued, so muting
+        // mid-animation takes effect immediately.
+        if (useUiStore.getState().sound) {
+          const sound = soundFor(effect, viewer);
+          if (sound) playSfx(sound);
+        }
         setTimeout(
           () =>
             set((s) => ({ overlays: s.overlays.filter((o) => o.id !== overlay.id) })),
@@ -171,6 +239,33 @@ export const useMatchStore = create<MatchStore>((set, get) => {
         );
       }, at);
       delay += timing.stagger;
+    }
+  }
+
+  /**
+   * The sound an effect makes, or nothing if it is a silent one.
+   *
+   * Derived from the same effect stream that drives the animation, so a sound
+   * can never play for something the player did not see happen.
+   */
+  function soundFor(effect: Effect, viewer: PlayerSlot): SfxName | null {
+    switch (effect.kind) {
+      case 'shot':
+        if (effect.result === 'sunk') return 'sunk';
+        // A decoy has to sound exactly like a hit, or the ear gives it away.
+        return effect.result === 'hit' || effect.result === 'decoy' ? 'hit' : 'miss';
+      case 'mine':
+        return 'mine';
+      case 'radar':
+        return 'radar';
+      case 'torpedoRun':
+        return 'torpedo';
+      case 'weather':
+        return 'weather';
+      case 'gameOver':
+        return effect.winner === viewer ? 'victory' : 'defeat';
+      default:
+        return null;
     }
   }
 
@@ -210,6 +305,14 @@ export const useMatchStore = create<MatchStore>((set, get) => {
     set((s) => ({
       state: result.state,
       actionLog: [...s.actionLog, action],
+      replayLog: [
+        ...s.replayLog,
+        {
+          action,
+          ...(options.resolution ? { resolution: options.resolution } : {}),
+          ...(options.rngCursor !== undefined ? { rngCursor: options.rngCursor } : {}),
+        },
+      ],
       error: null,
       selectedAbility: null,
       pendingTargets: [],
@@ -226,6 +329,8 @@ export const useMatchStore = create<MatchStore>((set, get) => {
    */
   function emit(action: GameAction): boolean {
     const { mode, transport } = get();
+    // Playback is a recording. Nothing the viewer does may alter it.
+    if (mode === 'replay') return false;
     if (mode !== 'online') return dispatch(action);
 
     if (!transport) {
@@ -305,9 +410,12 @@ export const useMatchStore = create<MatchStore>((set, get) => {
     viewer: HUMAN,
     difficulty: 'officer',
     actionLog: [],
+    replayLog: [],
     mode: 'offline',
     awaitingRemote: false,
     transport: null,
+    replayCursor: 0,
+    replaySource: null,
     overlays: [],
     aiThinking: false,
     error: null,
@@ -334,6 +442,7 @@ export const useMatchStore = create<MatchStore>((set, get) => {
         viewer: HUMAN,
         difficulty,
         actionLog: [],
+        replayLog: [],
         mode: 'offline',
         transport: null,
         awaitingRemote: false,
@@ -374,6 +483,7 @@ export const useMatchStore = create<MatchStore>((set, get) => {
         mode: 'online',
         transport,
         actionLog: [],
+        replayLog: [],
         awaitingRemote: false,
         overlays: [],
         aiThinking: false,
@@ -388,6 +498,61 @@ export const useMatchStore = create<MatchStore>((set, get) => {
       const applied = dispatch(action, options);
       set({ awaitingRemote: false });
       return applied;
+    },
+
+    startReplay(replay) {
+      if (aiTimer) clearTimeout(aiTimer);
+
+      set({
+        state: replayGame(replay),
+        viewer: HUMAN,
+        mode: 'replay',
+        transport: null,
+        replaySource: replay,
+        replayCursor: 0,
+        actionLog: [],
+        replayLog: [],
+        awaitingRemote: false,
+        overlays: [],
+        aiThinking: false,
+        error: null,
+        selectedAbility: null,
+        pendingTargets: [],
+        hoverCell: null,
+      });
+    },
+
+    replayStep() {
+      const { replaySource, replayCursor } = get();
+      if (!replaySource || replayCursor >= replaySource.actions.length) return false;
+
+      const applied = dispatch(replaySource.actions[replayCursor]);
+      set({ replayCursor: replayCursor + 1 });
+      return applied;
+    },
+
+    replayJump(index) {
+      const { replaySource } = get();
+      if (!replaySource) return;
+
+      const target = Math.max(0, Math.min(index, replaySource.actions.length));
+      try {
+        /*
+         * Rebuilt from turn zero rather than stepped backwards. The engine has
+         * no inverse — undoing a shot would mean reconstructing which ship was
+         * hit, whether it sank and where the RNG stood. Replaying forward is
+         * both simpler and correct by construction, and a hundred actions
+         * through a pure reducer is instant.
+         */
+        const { state } = applyAll(
+          replayGame(replaySource),
+          replaySource.actions.slice(0, target),
+        );
+        set({ state, replayCursor: target, overlays: [], error: null });
+      } catch {
+        // Only reachable if a stored log no longer matches the current rules.
+        set({ error: 'replay.diverged' });
+      }
     },
 
     submitFleet(ships, mines, decoys) {
@@ -458,8 +623,10 @@ export const useMatchStore = create<MatchStore>((set, get) => {
         aiThinking,
         awaitingRemote,
         viewer,
+        mode,
       } = get();
       if (!state || state.phase !== 'battle' || aiThinking || awaitingRemote) return;
+      if (mode === 'replay') return;
       if (state.activePlayer !== viewer) {
         set({ error: 'error.notYourTurn' });
         return;
@@ -529,9 +696,12 @@ export const useMatchStore = create<MatchStore>((set, get) => {
       set({
         state: null,
         actionLog: [],
+        replayLog: [],
         mode: 'offline',
         transport: null,
         awaitingRemote: false,
+        replaySource: null,
+        replayCursor: 0,
         overlays: [],
         aiThinking: false,
         error: null,

@@ -87,6 +87,8 @@ export const de = {
     weather: 'Wetter',
     abilities: 'Fähigkeiten',
     fleetStatus: 'Flottenstatus',
+    submerged: 'Getaucht',
+    shielded: 'Tarnschild aktiv',
     log: 'Gefechtslog',
     resign: 'Aufgeben',
     resignConfirm: 'Gefecht wirklich aufgeben?',
@@ -115,6 +117,8 @@ export const de = {
     smokeDesc: 'Ein Schiff vernebelt seine Umgebung und blockiert dort 3 Runden feindliches Radar. Zweimal pro Gefecht.',
     repair: 'Notreparatur',
     repairDesc: 'Repariert einen Treffer an einem noch schwimmenden Schiff. Einmal pro Gefecht.',
+    cloakShield: 'Tarnschild',
+    cloakShieldDesc: 'Legt einen Schild auf eines deiner Schiffe. Der nächste Treffer darauf wird geschluckt — der Gegner sieht nur „daneben". Zweimal pro Gefecht.',
 
     free: 'Gratis',
     cost: '{n} Energie',
@@ -126,6 +130,9 @@ export const de = {
     noSubmarine: 'Kein U-Boot verfügbar',
     noSmokeShip: 'Kein Schiff verfügbar',
     noSmokeLeft: 'Beide Nebelwände verbraucht',
+    noShieldLeft: 'Beide Tarnschilde verbraucht',
+    noShieldTarget: 'Alle Schiffe bereits geschützt',
+    notInSeason: 'Noch nicht freigeschaltet',
     gadgetMissing: 'Gadget nicht ausgerüstet',
     chargeSpent: 'Bereits verbraucht',
     nothingToRepair: 'Nichts zu reparieren',
@@ -256,6 +263,28 @@ export const de = {
     onOwnShip: 'Nicht auf dem eigenen Schiff platzieren.',
   },
 
+  leaderboard: {
+    subtitle: 'Weltweite Rangliste nach Wertungszahl',
+    empty: 'Noch keine gewerteten Gefechte. Spiel ein Online-Duell — dann stehst du hier.',
+    hint: 'Nur Online-Duelle werden gewertet. Gefechte gegen die KI zählen für Münzen und Auszeichnungen, nicht für die Wertungszahl.',
+  },
+
+  replay: {
+    title: 'Aufzeichnung',
+    subtitle: 'Deine letzten Gefechte, Zug für Zug nachspielbar',
+    empty: 'Noch keine Aufzeichnung. Spiel ein Gefecht zu Ende — es landet automatisch hier.',
+    watch: 'Ansehen',
+    turns: '{n} Züge',
+    online: 'Online',
+    offline: 'gegen KI',
+    scrub: 'Zeitleiste',
+  },
+
+  season: {
+    s1: 'Season 1 — Tarnschild',
+    current: 'Laufende Season',
+  },
+
   profile: {
     noAccount: 'Offline-Kapitän',
     record: 'Gefechtsbilanz',
@@ -375,6 +404,7 @@ export const de = {
     sizeOne: '1 Feld',
     count: '{n}×',
     requiresGadget: 'Braucht Gadget: {gadget}',
+    seasonAbility: 'Neu in Season {n}',
   },
 
   online: {
@@ -415,6 +445,7 @@ export const de = {
     opponentOnline: 'Gegner verbunden',
     opponentAway: 'Gegner offline',
     waitingForOpponent: 'Gegner ist am Zug …',
+    opponentGoneHint: 'Seit einer Weile kein Lebenszeichen — du kannst das Gefecht verlassen.',
     resolving: 'Auswertung läuft …',
     leave: 'Gefecht verlassen',
 
@@ -426,6 +457,7 @@ export const de = {
     publishFailed: 'Zug konnte nicht übertragen werden.',
     disconnected: 'Keine Verbindung zum Gefecht.',
     revealFailed: 'Flotte konnte nicht offengelegt werden.',
+    syncFailed: 'Ergebnis konnte nicht ins Profil übertragen werden.',
     integrityVerified: 'Flotte des Gegners geprüft — sauber gespielt.',
     integrityBroken:
       'Der Gegner hat eine andere Flotte offengelegt als angekündigt. Ergebnis ungültig.',

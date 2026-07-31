@@ -44,6 +44,16 @@ export interface AbilityDefinition {
   requiresGadget?: GadgetId;
 
   /**
+   * The season that introduced this ability. Absent means it has always been
+   * part of the base game.
+   *
+   * Abilities accumulate rather than rotate out: a player who learned to use
+   * last season's tool should not find it gone. The field exists so the hotbar
+   * can hide anything from a season that has not started yet.
+   */
+  season?: number;
+
+  /**
    * Intel abilities leave the turn with the attacker on purpose: energy buys
    * information, attacks buy tempo. Mixing both would make radar unaffordable.
    */

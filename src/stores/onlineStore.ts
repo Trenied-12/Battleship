@@ -27,11 +27,20 @@ import {
   type CellIndex,
   type GadgetId,
   type GameAction,
+  type GameState,
   type PlacedShip,
   type PlayerSlot,
 } from '@/game/engine';
 import { ABILITIES } from '@/game/content/abilities';
+import { readOutcome } from '@/game/content/achievements';
+import { rewardFor } from '@/game/content/progression';
+import { ELO_START, eloDelta } from '@/game/content/rating';
 import { commitFleet, verifyCommitment } from '@/services/firebase/commitment';
+import {
+  applyMatchResult,
+  publishLeaderboardEntry,
+  readProfile,
+} from '@/services/firebase/profile';
 import {
   beat,
   closeLobby,
@@ -82,7 +91,10 @@ export interface OnlineStore {
   code: string | null;
   gameId: string | null;
   slot: PlayerSlot | null;
+  opponentId: string | null;
   opponentName: string | null;
+  /** Rating change from the last finished match, for the result screen. */
+  eloDelta: number | null;
   /** Milliseconds since the opponent's last heartbeat; null when never seen. */
   opponentSeenAt: number | null;
   lobbies: OpenLobby[];
@@ -278,6 +290,65 @@ export const useOnlineStore = create<OnlineStore>((set, get) => {
       ownSecret.decoys,
       ownSecret.salt,
     ).catch(() => set({ error: 'online.revealFailed' }));
+
+    void bookMatch(state, slot, session.uid, session.displayName);
+  }
+
+  /**
+   * Books the result onto both accounts' worth of public record: the profile
+   * and the leaderboard row.
+   *
+   * Both clients run this for themselves — there is no server to do it once,
+   * and each may only write its own documents anyway.
+   */
+  async function bookMatch(
+    state: GameState,
+    slot: PlayerSlot,
+    uid: string,
+    displayName: string,
+  ): Promise<void> {
+    const opponentId = get().opponentId;
+    const outcome = readOutcome(state, slot);
+    const reward = rewardFor(outcome);
+
+    try {
+      const [mine, theirs] = await Promise.all([
+        readProfile(uid),
+        opponentId ? readProfile(opponentId) : Promise.resolve(null),
+      ]);
+      if (!mine) return;
+
+      const delta = eloDelta(
+        mine.rating.elo,
+        theirs?.rating.elo ?? ELO_START,
+        outcome.won,
+      );
+
+      await applyMatchResult(uid, {
+        won: outcome.won,
+        coins: reward.coins,
+        xp: reward.xp,
+        eloDelta: delta,
+        shotsFired: outcome.stats.shotsFired,
+        hits: outcome.stats.hits,
+        shipsSunk: outcome.stats.shipsSunk,
+        shipsLost: outcome.shipsLost,
+        perfect: outcome.perfect,
+        turns: outcome.turns,
+      });
+
+      await publishLeaderboardEntry(uid, {
+        displayName,
+        elo: mine.rating.elo + delta,
+        wins: mine.rating.wins + (outcome.won ? 1 : 0),
+        losses: mine.rating.losses + (outcome.won ? 0 : 1),
+      });
+
+      set({ eloDelta: delta });
+    } catch {
+      // The match itself already stands; a failed sync is a reporting problem.
+      set({ error: 'online.syncFailed' });
+    }
   }
 
   /** Checks the opponent's revealed board against the hash they committed to. */
@@ -452,6 +523,7 @@ export const useOnlineStore = create<OnlineStore>((set, get) => {
     void verifyOpponent(game);
 
     set({
+      opponentId: opponentId ?? null,
       opponentName: opponent?.displayName ?? null,
       phase: game.playerIds.length < 2 ? 'waiting' : 'playing',
     });
@@ -491,8 +563,10 @@ export const useOnlineStore = create<OnlineStore>((set, get) => {
     code: null,
     gameId: null,
     slot: null,
+    opponentId: null,
     opponentName: null,
     opponentSeenAt: null,
+    eloDelta: null,
     lobbies: [],
     busy: false,
     error: null,
@@ -564,8 +638,10 @@ export const useOnlineStore = create<OnlineStore>((set, get) => {
         code: null,
         gameId: null,
         slot: null,
+        opponentId: null,
         opponentName: null,
         opponentSeenAt: null,
+        eloDelta: null,
         error: null,
         integrity: 'unknown',
       });

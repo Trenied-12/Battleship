@@ -129,6 +129,13 @@ export function projectEffects(effects: Effect[], viewer: PlayerSlot): Effect[] 
         if (effect.owner === viewer) out.push(effect);
         break;
 
+      // A raised shield names one of the owner's ships. Passing it on would
+      // tell the attacker which hull to hunt — and the whole point of paying
+      // for the shield is that they cannot tell it is there.
+      case 'shield':
+        if (effect.owner === viewer) out.push(effect);
+        break;
+
       default:
         out.push(effect);
     }
