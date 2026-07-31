@@ -8,6 +8,7 @@
 
 import type {
   CellIndex,
+  Effect,
   EndReason,
   GadgetId,
   GameAction,
@@ -114,20 +115,67 @@ export interface GameDoc {
 
   /** SHA-256 of each player's fleet + salt. See ARCHITECTURE §4. */
   commitments: Record<string, string>;
-  /** Written only at the end, so the commitments can be verified. */
-  reveal: Record<string, { fleet: PlacedShip[]; salt: string }> | null;
+  /**
+   * Written only at the end, so the commitments can be verified.
+   *
+   * Carries mines and decoys as well as ships, because all three went into the
+   * hash — a reveal without them could not be checked at all.
+   */
+  reveal: Record<
+    string,
+    { fleet: PlacedShip[]; mines: CellIndex[]; decoys: CellIndex[]; salt: string }
+  > | null;
 
   winner: PlayerSlot | null;
   endReason: EndReason | null;
   lastSeq: number;
 }
 
-/** games/{gameId}/actions/{seq} — append-only, immutable. */
+/**
+ * games/{gameId}/actions/{seq} — append-only, immutable.
+ *
+ * Two kinds of entry share the collection, because the resolution protocol
+ * needs a second write that the first author is not allowed to make:
+ *
+ *   • **Move** — `action` is set. Written by whoever is on turn.
+ *   • **Answer** — `resolves` is set. Written by the client that owns the
+ *     targeted board, once it has resolved the move against its real fleet.
+ *
+ * A move against the enemy board is only applied once its answer has arrived;
+ * a move that touches nothing hidden (placement, resignation, an ability aimed
+ * at one's own ship) carries its resolution inline and applies immediately.
+ */
 export interface ActionDoc {
   seq: number;
   by: string;
   at: Timestamped;
-  action: GameAction;
+
+  /** Set on a move entry. */
+  action?: GameAction;
+  /** Seq of the move this entry answers. Set on an answer entry. */
+  resolves?: number;
+  /** The authoritative effects, projected for the recipient. */
+  resolution?: Effect[];
+  /** The resolver's RNG position, so both sides keep drawing in step. */
+  rngCursor?: number;
+}
+
+/**
+ * lobbies/{code} — the join code IS the document id.
+ *
+ * Firestore has no unique constraint, but a document id is one by definition,
+ * so claiming a code and proving it is free is the same operation. Same trick
+ * as `usernames/{name}`.
+ */
+export interface LobbyDoc {
+  gameId: string;
+  hostId: string;
+  hostName: string;
+  guestId: string | null;
+  status: 'open' | 'full' | 'closed';
+  /** Open lobbies are listed publicly; private ones need the code. */
+  listed: boolean;
+  createdAt: Timestamped;
 }
 
 /** games/{gameId}/private/{uid} — readable ONLY by uid. The fog of war. */

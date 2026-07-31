@@ -12,7 +12,16 @@ import { t } from '@/i18n/de';
 import { cn } from '@/lib/cn';
 import { useUiStore } from '@/stores/uiStore';
 
-export type MenuTarget = 'play' | 'multiplayer' | 'profile' | 'leaderboard' | 'stats' | 'shop' | 'achievements' | 'replays';
+export type MenuTarget =
+  | 'play'
+  | 'multiplayer'
+  | 'codex'
+  | 'profile'
+  | 'leaderboard'
+  | 'stats'
+  | 'shop'
+  | 'achievements'
+  | 'replays';
 
 interface Entry {
   id: MenuTarget;
@@ -23,21 +32,27 @@ interface Entry {
 }
 
 const ENTRIES: Entry[] = [
+  // The two playable modes lead, full width. Everything below is one grid of
+  // six — which is also why neither of them may go back to being a small tile:
+  // an odd count leaves a lone card stranded on the last row.
   { id: 'play', icon: '⚓', wide: true },
-  { id: 'multiplayer', icon: '🛰️', phase: 3 },
-  { id: 'profile', icon: '🎖️', phase: 4 },
+  { id: 'multiplayer', icon: '🛰️', wide: true },
+  // Full width on purpose. This game looks like Battleship and is not, and a
+  // new player who never finds the rules concludes the interface is noise.
+  { id: 'codex', icon: '📖', wide: true },
+  { id: 'profile', icon: '🎖️' },
+  { id: 'stats', icon: '📊' },
+  { id: 'achievements', icon: '🏅' },
+  { id: 'shop', icon: '🔩' },
   { id: 'leaderboard', icon: '🏆', phase: 4 },
-  { id: 'stats', icon: '📊', phase: 4 },
   { id: 'replays', icon: '⏪', phase: 5 },
-  { id: 'shop', icon: '🔩', phase: 6 },
-  { id: 'achievements', icon: '🏅', phase: 6 },
 ];
 
 export function MainMenu({ onSelect }: { onSelect: (target: MenuTarget) => void }) {
   const { sound, motion: motionOn, toggleSound, toggleMotion } = useUiStore();
 
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col justify-center gap-8 p-6">
+    <div className="mx-auto flex min-h-dvh w-full max-w-4xl flex-col justify-center gap-8 p-6">
       <header className="text-center">
         <motion.h1
           initial={{ opacity: 0, y: -12 }}

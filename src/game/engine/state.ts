@@ -7,7 +7,12 @@
  * generic deep copy — the AI clones the state thousands of times per turn.
  */
 
-import { ENERGY_START, RULES_VERSION, WEATHER_INTERVAL_ROUNDS } from './constants';
+import {
+  ENERGY_START,
+  RULES_VERSION,
+  SECOND_PLAYER_ENERGY_BONUS,
+  WEATHER_INTERVAL_ROUNDS,
+} from './constants';
 import { createRng } from './rng';
 import type {
   GadgetId,
@@ -56,7 +61,8 @@ function createPlayer(config: PlayerConfig, slot: PlayerSlot): PlayerState {
     mines: [],
     decoys: [],
     triggeredDecoys: [],
-    energy: ENERGY_START,
+    // Slot 1 shoots second and starts one unit up to make that even.
+    energy: ENERGY_START + (slot === 1 ? SECOND_PLAYER_ENERGY_BONUS : 0),
     gadgets: config.gadgets ?? [],
     fogZones: [],
     gadgetsUsed: [],

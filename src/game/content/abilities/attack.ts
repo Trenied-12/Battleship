@@ -14,6 +14,7 @@ import {
   BOARD_SIZE,
   SALVO_COOLDOWN_ROUNDS,
   SALVO_SHOTS,
+  TORPEDO_RANGE,
 } from '../../engine/constants';
 import type { CellIndex } from '../../engine/types';
 import type { AbilityDefinition } from './types';
@@ -75,11 +76,15 @@ export const artillery: AbilityDefinition = {
 };
 
 /**
- * Torpedo: runs the full row or column and detonates on the first ship it meets.
+ * Torpedo: runs along a row or column and detonates on the first ship it meets.
  *
  * It enters from the board edge on the side of the cell you picked — click the
  * left half of a row and it comes in from the left. That gives directional
  * control with a single click and no extra UI.
+ *
+ * The run is capped at TORPEDO_RANGE cells (rules v2). Before that it crossed
+ * the whole board, which made it a strictly better artillery for less energy:
+ * a near-guaranteed hit that also reported exactly where the ship was sitting.
  */
 export const torpedo: AbilityDefinition = {
   id: 'torpedo',
@@ -133,15 +138,22 @@ export const torpedo: AbilityDefinition = {
   },
 };
 
-/** The travel path, ordered from the entry edge inward. */
+/**
+ * The travel path, ordered from the entry edge inward and cut to range.
+ *
+ * Exported because the UI previews it: the player sees the exact water the
+ * torpedo will cover before spending seven energy on it.
+ */
 export function torpedoPath(
   cell: CellIndex,
   orientation: 'h' | 'v',
+  range: number = TORPEDO_RANGE,
 ): CellIndex[] {
   const line = fullLine(cell, orientation);
   const nearLowEdge =
     orientation === 'h' ? toX(cell) < BOARD_SIZE / 2 : toY(cell) < BOARD_SIZE / 2;
-  return nearLowEdge ? line : line.slice().reverse();
+  const fromEntryEdge = nearLowEdge ? line : line.slice().reverse();
+  return fromEntryEdge.slice(0, range);
 }
 
 /**
@@ -183,12 +195,16 @@ export const salvo: AbilityDefinition = {
     return { ok: true };
   },
 
-  resolve(ctx, target) {
+  // Arming the cooldown is the attacker's own bookkeeping, so it must survive
+  // the online path where the defender does the resolving.
+  commit(ctx) {
     const flagship = ctx.attacker.ships.find(
       (s) => s.shipClass === 'battleship' && !s.sunk,
-    )!;
-    flagship.lastSalvoRound = ctx.state.round;
+    );
+    if (flagship) flagship.lastSalvoRound = ctx.state.round;
+  },
 
+  resolve(ctx, target) {
     for (const cell of (target.cells ?? []).slice(0, SALVO_SHOTS)) {
       resolveImpact(ctx, cell, { skipResolved: true });
       if (ctx.turnEnded) break;

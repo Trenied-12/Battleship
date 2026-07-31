@@ -21,10 +21,13 @@ export function SetupScreen({
   onBack,
   /** Gadgets this account has unlocked. Wired to the profile in Phase 4. */
   unlocked = STARTER_GADGETS,
+  /** Online has no difficulty to choose — the opponent picks their own. */
+  online = false,
 }: {
   onStart: (difficulty: Difficulty, gadgets: GadgetId[]) => void;
   onBack: () => void;
   unlocked?: GadgetId[];
+  online?: boolean;
 }) {
   const [difficulty, setDifficulty] = useState<Difficulty>('officer');
   const [selected, setSelected] = useState<GadgetId[]>(
@@ -47,7 +50,7 @@ export function SetupScreen({
     <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col gap-6 p-4 lg:p-6">
       <header className="flex items-baseline justify-between gap-2">
         <h1 className="text-xl font-bold uppercase tracking-[0.16em] text-sonar">
-          {t('setup.title')}
+          {t(online ? 'online.title' : 'setup.title')}
         </h1>
         <Button variant="ghost" size="sm" onClick={onBack}>
           {t('common.back')}
@@ -55,7 +58,7 @@ export function SetupScreen({
       </header>
 
       {/* ── Opponent ─────────────────────────────────────────────────── */}
-      <section>
+      <section hidden={online} className={cn(online && 'hidden')}>
         <h2 className="readout mb-2">{t('setup.difficulty')}</h2>
         <div className="grid gap-2 sm:grid-cols-3">
           {DIFFICULTIES.map((level) => (
@@ -166,7 +169,7 @@ export function SetupScreen({
         onClick={() => onStart(difficulty, selected)}
         className="self-center px-12"
       >
-        {t('setup.start')}
+        {t(online ? 'setup.startOnline' : 'setup.start')}
       </Button>
     </div>
   );

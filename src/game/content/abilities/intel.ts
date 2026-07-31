@@ -66,14 +66,18 @@ export const radar: AbilityDefinition = {
 
   available: () => ({ ok: true }),
 
-  resolve(ctx, target) {
+  // Spending the free sweep is attacker-side bookkeeping: it has to happen even
+  // when the defender's client is the one resolving this radar call.
+  commit(ctx) {
     if (
       ctx.attacker.gadgets.includes('sonarPulse') &&
       !ctx.attacker.gadgetsUsed.includes('sonarPulse')
     ) {
       ctx.attacker.gadgetsUsed.push('sonarPulse');
     }
+  },
 
+  resolve(ctx, target) {
     // A surviving cruiser widens the sweep from 3×3 to 5×5.
     const hasCruiser = ctx.attacker.ships.some(
       (s) => s.shipClass === 'cruiser' && !s.sunk,

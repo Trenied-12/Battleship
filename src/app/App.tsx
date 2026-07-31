@@ -16,16 +16,34 @@ import { useMatchStore } from '@/stores/matchStore';
 import { useMatchView } from '@/stores/useMatchView';
 import { MainMenu, type MenuTarget } from '@/features/menu/MainMenu';
 import { SetupScreen } from '@/features/setup/SetupScreen';
+import { LobbyScreen } from '@/features/lobby/LobbyScreen';
+import { CodexScreen } from '@/features/codex/CodexScreen';
+import { ProfileScreen } from '@/features/profile/ProfileScreen';
+import { AchievementsScreen } from '@/features/profile/AchievementsScreen';
+import { ShopScreen } from '@/features/shop/ShopScreen';
 import { PlacementScreen } from '@/features/placement/PlacementScreen';
 import { BattleScreen } from '@/features/battle/BattleScreen';
 import { ResultScreen } from '@/features/battle/ResultScreen';
+import { useOnlineStore } from '@/stores/onlineStore';
+import { useProgressionStore } from '@/stores/progressionStore';
 
-type Route = 'menu' | 'setup';
+type Route =
+  | 'menu'
+  | 'setup'
+  | 'onlineSetup'
+  | 'lobby'
+  | 'codex'
+  | 'profile'
+  | 'achievements'
+  | 'shop';
 
 export function App() {
   const [route, setRoute] = useState<Route>('menu');
   const [lastSetup, setLastSetup] = useState<{ difficulty: Difficulty; gadgets: GadgetId[] } | null>(null);
+  const [onlineGadgets, setOnlineGadgets] = useState<GadgetId[]>([]);
 
+  // Gadgets the player has actually bought — the setup screen offers these.
+  const unlockedGadgets = useProgressionStore((s) => s.unlockedGadgets);
   const phase = useMatchStore((s) => s.state?.phase ?? null);
   const view = useMatchView();
   const startOffline = useMatchStore((s) => s.startOffline);
@@ -33,6 +51,13 @@ export function App() {
 
   function handleMenu(target: MenuTarget) {
     if (target === 'play') setRoute('setup');
+    if (target === 'multiplayer') setRoute('onlineSetup');
+    if (target === 'codex') setRoute('codex');
+    // Profile and statistics are the same page — splitting a dozen numbers
+    // across two screens would leave both looking empty.
+    if (target === 'profile' || target === 'stats') setRoute('profile');
+    if (target === 'achievements') setRoute('achievements');
+    if (target === 'shop') setRoute('shop');
   }
 
   function handleStart(difficulty: Difficulty, gadgets: GadgetId[]) {
@@ -41,12 +66,14 @@ export function App() {
   }
 
   function backToMenu() {
+    // Leaving also withdraws an unclaimed lobby, so it stops being advertised.
+    void useOnlineStore.getState().leave();
     reset();
     setRoute('menu');
   }
 
   // The active match always wins over menu navigation.
-  const screen = phase ?? (route === 'setup' ? 'setup' : 'menu');
+  const screen = phase ?? route;
 
   return (
     /*
@@ -69,8 +96,36 @@ export function App() {
       {screen === 'menu' && <MainMenu onSelect={handleMenu} />}
 
       {screen === 'setup' && (
-        <SetupScreen onStart={handleStart} onBack={() => setRoute('menu')} />
+        <SetupScreen
+          unlocked={unlockedGadgets}
+          onStart={handleStart}
+          onBack={() => setRoute('menu')}
+        />
       )}
+
+      {screen === 'onlineSetup' && (
+        <SetupScreen
+          online
+          unlocked={unlockedGadgets}
+          onStart={(_difficulty, gadgets) => {
+            setOnlineGadgets(gadgets);
+            setRoute('lobby');
+          }}
+          onBack={() => setRoute('menu')}
+        />
+      )}
+
+      {screen === 'lobby' && (
+        <LobbyScreen gadgets={onlineGadgets} onBack={backToMenu} />
+      )}
+
+      {screen === 'codex' && <CodexScreen onBack={() => setRoute('menu')} />}
+
+      {screen === 'profile' && <ProfileScreen onBack={() => setRoute('menu')} />}
+
+      {screen === 'achievements' && <AchievementsScreen onBack={() => setRoute('menu')} />}
+
+      {screen === 'shop' && <ShopScreen onBack={() => setRoute('menu')} />}
 
       {screen === 'placement' && <PlacementScreen onBack={backToMenu} />}
 

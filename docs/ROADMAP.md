@@ -38,29 +38,75 @@ Hier wird aus Schiffe-Versenken *Battleship 2.0*.
 
 ---
 
-## Phase 3 — Firebase Multiplayer ⬜
+## Balance — Regelversion 2 ✅
 
-- ✅ Security Rules, Indizes, Repository-Schicht (vorbereitet)
-- ⬜ Anonyme Auth + Google-Login
-- ⬜ Lobby: Spiel erstellen, per Code beitreten, offene Partien
-- ⬜ Echtzeit-Sync über `onSnapshot` auf die Aktions-Subcollection
-- ⬜ Auflösungsprotokoll: Angreifer feuert → Verteidiger wertet aus
-- ⬜ Commitment-Hash beim Platzieren, Offenlegung am Spielende
-- ⬜ Reconnect: Log nachspielen, Präsenz-Anzeige, Zug-Zeitlimit
+Nachträgliche Korrektur an Phase 2, weil zwei Fähigkeiten das Spiel verzerrten.
 
-**Risiko:** Der Rundenwechsel über zwei Clients ist die fehleranfälligste Stelle
-des Projekts. Gegenmaßnahme: Die Engine ist deterministisch — beide Seiten
-können ihren Zustands-Hash vergleichen und Divergenz sofort melden, statt sie
-stillschweigend auseinanderlaufen zu lassen.
+- ✅ **Torpedo** 5 → 7 Energie, Lauf auf 6 Felder begrenzt. Er lief vorher die
+  ganze Reihe ab und war damit *billiger und besser* als die Artillerie
+- ✅ **Artillerie** 6 → 4 Energie. Sie war strikt dominiert und wurde nie gewählt
+- ✅ **Nebel** von „einmal pro Schiff" (= zehnmal) auf **zweimal pro Gefecht**.
+  Aneinandergereiht schaltete das gegnerisches Radar für die ganze Partie ab
+- ✅ **Salve** Abklingzeit 8 → 7 Runden
+- ✅ **Dichter Nebel** seltener (Gewicht 8 → 5) — er bestraft den Spieler, der
+  Energie gespart hat, und belohnt niemanden
+- ✅ **Spieler 2 startet mit +1 Energie** als Ausgleich für den ersten Zug
+
+Gemessen über 160 KI-gegen-KI-Partien: **50,6 %** Siegquote für den Spieler, der
+zuerst schießt. `balance.test.ts` hält den Wert dauerhaft in einem Korridor.
 
 ---
 
-## Phase 4 — Konten, Statistiken, Ranglisten ⬜
+## Phase 3 — Firebase Multiplayer 🔨
 
-- ⬜ Profil: Anzeigename (eindeutig), Avatar, Level, Münzen
-- ⬜ Lebenszeit-Statistiken aus Effekten aggregiert
+- ✅ Security Rules, Indizes, Repository-Schicht
+- ✅ Anonyme Auth + Google-Verknüpfung (`linkWithPopup`, UID bleibt erhalten)
+- ✅ Lobby: Spiel erstellen, per Code beitreten, offene Partien live
+- ✅ Echtzeit-Sync über `onSnapshot` auf die Aktions-Subcollection
+- ✅ Auflösungsprotokoll: Angreifer feuert → Verteidiger wertet aus
+- ✅ Phantom-Flotte: der Gegner existiert lokal ohne eine einzige Position
+- ✅ Commitment-Hash beim Platzieren
+- ✅ Offenlegung am Spielende; jeder Client prüft den Hash des Gegners und
+  meldet einen Bruch als ungültige Partie
+- ✅ Reconnect: eigene Flotte wird aus `private/{uid}` zurückgeladen, der Log
+  von vorn nachgespielt
+- ⬜ Präsenz-Anzeige im Gefecht (Herzschlag läuft, wird nur nicht angezeigt)
+- ⬜ Zug-Zeitlimit
+- ⬜ **Ungetestet:** ein echter Beitritt mit zwei getrennten Konten. Aus einem
+  Browser heraus teilen sich beide Tabs dieselbe anonyme UID
+
+**Risiko, das sich bestätigt hat:** Der Rundenwechsel über zwei Clients ist die
+fehleranfälligste Stelle. Zwei Divergenzen wären ohne Test still geblieben — der
+RNG-Cursor (nur der Verteidiger verbraucht beim Auflösen Zufall) und die
+Buchhaltung des Angreifers auf der eigenen Seite (Salven-Abklingzeit,
+Sonarimpuls), die im übersprungenen `resolve` steckte. Beides fängt jetzt
+`online.test.ts` ab, indem es zwei getrennte Clients eine volle Partie
+durchspielen lässt und nach **jedem** Zug den Zustand vergleicht.
+
+---
+
+## Phase 6 — Achievements & Fortschritt ✅
+
+Vorgezogen, weil es ohne Serverabhängigkeit funktioniert und jedem Gefecht
+sofort Bedeutung gibt.
+
+- ✅ Achievement-Registry mit 10 Einträgen, rein und getestet
+- ✅ Münzen, XP, quadratische Levelkurve
+- ✅ Werft: Gadgets freischalten (Loadout bleibt bei 3 — kein Pay2Win)
+- ✅ Fortschrittsanzeigen im Ergebnisbildschirm und auf eigener Seite
+- ✅ Speicherung in `localStorage`, damit auch Spieler ohne Konto Fortschritt
+  behalten
+
+---
+
+## Phase 4 — Konten, Statistiken, Ranglisten 🔨
+
+- ✅ Profil mit Level, Münzen und Lebenszeit-Statistiken
+- ✅ Trefferquote, Siegquote, Serien, Lieblingswaffe, schnellster Sieg
+- ⬜ Anzeigename frei wählbar (aktuell aus der UID abgeleitetes Rufzeichen)
+- ⬜ Statistiken nach Firestore synchronisieren — bisher nur lokal
 - ⬜ Globale, Freundes- und Saison-Rangliste
-- ⬜ ELO-Berechnung (K=32, Platzhalter bereits im Modell)
+- ⬜ ELO-Berechnung (K=32, Konstanten stehen bereits)
 - ⬜ Freundessystem: Anfragen, Duelle
 
 ---
@@ -71,26 +117,22 @@ stillschweigend auseinanderlaufen zu lassen.
 - ⬜ Player: Play/Pause, Schritt vor/zurück, 0,5×–4× Tempo, Sprungmarken
 - ⬜ Teilen über Link
 
-**Aufwand niedrig**, weil Architektur und Datenformat bereits stehen: Ein
-Replay ist das Aktions-Log durch dieselbe Engine.
+**Aufwand weiterhin niedrig**, weil Architektur und Datenformat stehen: Ein
+Replay ist das Aktions-Log durch dieselbe Engine. Der Online-Modus schreibt das
+Log bereits vollständig nach Firestore — es fehlt der Abspieler, nicht die Daten.
 
 ---
 
-## Phase 6 — Achievements & Fortschritt ⬜
+## Phase 7 — Politur 🔨
 
-- ⬜ Achievement-Auswertung auf dem Effekt-Stream
-- ⬜ Münzen, Level, XP-Kurve
-- ⬜ Shop: Gadgets freischalten (kein Pay2Win — Loadout bleibt bei 3)
-- ⬜ Freischalt-Animationen und Fortschrittsanzeigen
-
----
-
-## Phase 7 — Politur ⬜
-
-- ⬜ Sound-Design (Web Audio, Mixer, stumm-schaltbar)
+- ✅ **Seekriegsakademie**: jede Fähigkeit mit Kosten und Wirkung, jedes Wetter,
+  jedes Gadget, jede Schiffsklasse — direkt aus den Registries erzeugt, damit
+  sie nicht veralten kann
+- ⬜ Sound-Design (Web Audio, Mixer, stumm-schaltbar) — der Schalter im Menü
+  existiert und speichert, es hängt nur noch nichts daran
 - ⬜ Haptik auf Mobilgeräten
 - ⬜ Mobile-Feinschliff: Ein-Brett-Ansicht mit Wischgeste
-- ⬜ Tutorial für die ersten Minuten
+- ⬜ Erklär-Overlay beim allerersten Gefecht
 - ⬜ Barrierefreiheit: Tastaturspiel, ARIA-Ansagen, Farbenblindheits-Palette
 - ⬜ Performance-Budget, Lighthouse-Lauf
 
@@ -102,7 +144,11 @@ Replay ist das Aktions-Log durch dieselbe Engine.
 - ⬜ Abstimmung über die neue Fähigkeit
 - ⬜ Season 1: „Tarnschild" — ein Schiff absorbiert einen Treffer
 
-Bereits durch die Registry-Architektur abgedeckt: eine Datei, eine Zeile.
+Die Registry-Architektur trägt das weiterhin (eine Datei, eine Zeile), und die
+Seiten der Akademie ziehen automatisch nach. Bewusst **nicht** angefangen:
+„Tarnschild" braucht ein neues Feld am Schiff und einen Eingriff in
+`resolveImpact` — also genau in den Pfad, durch den jeder Schuss läuft. Das
+gehört an den Anfang einer Sitzung mit Zeit für Tests, nicht ans Ende.
 
 ---
 

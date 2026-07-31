@@ -6,19 +6,17 @@
  * disagree with what the player just watched happen.
  */
 
+import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import {
-  COINS_PER_LOSS,
-  COINS_PERFECT_WIN_BONUS,
-  COINS_PER_WIN,
-  TOTAL_SHIP_CELLS,
-  accuracy,
-  type PlayerView,
-} from '@/game/engine';
+import { TOTAL_SHIP_CELLS, accuracy, type PlayerView } from '@/game/engine';
+import { ACHIEVEMENTS, readOutcome } from '@/game/content/achievements';
+import { levelProgress } from '@/game/content/progression';
 import { t } from '@/i18n/de';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/Button';
 import { Readout } from '@/components/ui/Panel';
+import { useMatchStore } from '@/stores/matchStore';
+import { useProgressionStore, type MatchRecord } from '@/stores/progressionStore';
 
 export function ResultScreen({
   view,
@@ -36,8 +34,19 @@ export function ResultScreen({
   const damageTaken = view.me.ships.reduce((sum, s) => sum + s.hits.length, 0);
   const perfect = won && damageTaken === 0;
 
-  const coins =
-    (won ? COINS_PER_WIN : COINS_PER_LOSS) + (perfect ? COINS_PERFECT_WIN_BONUS : 0);
+  const state = useMatchStore((s) => s.state);
+  const xp = useProgressionStore((s) => s.xp);
+  const [record, setRecord] = useState<MatchRecord | null>(null);
+
+  // Booked exactly once, on arrival. `recordMatch` is idempotent per match id,
+  // so a re-render or a Strict Mode double-invoke cannot pay the reward twice.
+  useEffect(() => {
+    if (!state || state.phase !== 'finished') return;
+    const outcome = readOutcome(state, view.me.slot);
+    setRecord(useProgressionStore.getState().recordMatch(state.id, outcome));
+  }, [state, view.me.slot]);
+
+  const level = levelProgress(xp);
 
   return (
     <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center gap-6 p-6">
@@ -103,23 +112,112 @@ export function ResultScreen({
         <Readout label="Minen ausgelöst" value={stats.minesTriggered} />
       </motion.div>
 
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ delay: 0.5 }}
-        className="panel flex items-center justify-center gap-2 p-3"
-      >
-        <span className="text-lg" aria-hidden>
-          🔩
-        </span>
-        <span className="font-mono text-lg font-bold text-warn">
-          {t('result.coins', { n: coins })}
-        </span>
-        {/* Honest about the current state rather than implying it persists. */}
-        <span className="text-[0.65rem] text-ink-faint">
-          (wird ab Phase 4 im Profil gespeichert)
-        </span>
-      </motion.div>
+      {/* ── What the match earned ────────────────────────────────────── */}
+      {record && (
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.45 }}
+          className="panel flex flex-col gap-3 p-4"
+        >
+          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-1">
+            <span className="flex items-center gap-1.5">
+              <span aria-hidden>🔩</span>
+              <span className="font-mono text-lg font-bold text-warn">
+                {t('progression.coinsEarned', { n: record.reward.coins })}
+              </span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span aria-hidden>⭐</span>
+              <span className="font-mono text-lg font-bold text-sonar">
+                {t('progression.xpEarned', { n: record.reward.xp })}
+              </span>
+            </span>
+          </div>
+
+          {record.reward.perfectBonus && (
+            <p className="text-center text-[0.65rem] uppercase tracking-wider text-warn">
+              {t('progression.perfectBonus')}
+            </p>
+          )}
+
+          {/* Level bar. The number moves rarely, so the bar carries the sense
+              of progress between the moments it does. */}
+          <div>
+            <div className="mb-1 flex items-baseline justify-between text-[0.7rem]">
+              <span
+                className={cn(
+                  'font-semibold',
+                  record.levelAfter > record.levelBefore ? 'text-friendly' : 'text-ink',
+                )}
+              >
+                {t('progression.level', { n: level.level })}
+                {record.levelAfter > record.levelBefore && (
+                  <span className="ml-2 text-friendly">★ {t('progression.levelUp')}</span>
+                )}
+              </span>
+              <span className="font-mono text-ink-faint">
+                {t('progression.toNextLevel', { n: level.span - level.into })}
+              </span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-hull">
+              <motion.div
+                className="h-full rounded-full bg-sonar"
+                initial={{ width: 0 }}
+                animate={{ width: `${Math.round(level.fraction * 100)}%` }}
+                transition={{ delay: 0.6, duration: 0.8, ease: 'easeOut' }}
+              />
+            </div>
+          </div>
+        </motion.div>
+      )}
+
+      {/* ── Achievements that moved ──────────────────────────────────── */}
+      {record && record.changed.length > 0 && (
+        <motion.ul
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.7 }}
+          className="flex flex-col gap-2"
+        >
+          {record.changed.map((entry, index) => (
+            <motion.li
+              key={entry.id}
+              initial={{ opacity: 0, x: -12 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: 0.75 + index * 0.08 }}
+              className={cn(
+                'flex items-center gap-3 rounded-lg border p-2.5',
+                entry.justUnlocked
+                  ? 'border-warn/60 bg-warn/10'
+                  : 'border-grid/60 bg-hull/40',
+              )}
+            >
+              <span className="text-xl" aria-hidden>
+                {ACHIEVEMENTS[entry.id].icon}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-ink">
+                  {t(`achievement.${entry.id}`)}
+                </span>
+                <span className="block text-[0.7rem] text-ink-dim">
+                  {t(`achievement.${entry.id}Desc`)}
+                </span>
+              </span>
+              <span
+                className={cn(
+                  'shrink-0 font-mono text-[0.7rem]',
+                  entry.justUnlocked ? 'text-warn' : 'text-ink-faint',
+                )}
+              >
+                {entry.justUnlocked
+                  ? `★ ${t('achievement.unlocked')}`
+                  : t('achievement.progress', { n: entry.progress, goal: entry.goal })}
+              </span>
+            </motion.li>
+          ))}
+        </motion.ul>
+      )}
 
       <div className="flex flex-col gap-2 sm:flex-row sm:justify-center">
         <Button variant="primary" size="lg" onClick={onRematch}>

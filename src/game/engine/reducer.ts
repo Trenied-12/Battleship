@@ -29,10 +29,12 @@ import {
   validateFleet,
   validateLoadoutCells,
 } from './placement';
+import { applyResolution, phantomFleet } from './resolution';
 import { pickWeighted } from './rng';
 import { cloneState, otherSlot } from './state';
 import type {
   ActionResult,
+  ApplyOptions,
   Effect,
   GameAction,
   GameState,
@@ -42,7 +44,20 @@ import type {
 import { WEATHER_WEIGHTS } from './constants';
 
 function reject(state: GameState, error: string): ActionResult {
-  return { ok: false, state, effects: [], error };
+  return {
+    ok: false,
+    state,
+    effects: [],
+    resolution: [],
+    rngCursor: state.rng.cursor,
+    error,
+  };
+}
+
+/** What an online client needs to hand the other side, filled in as we go. */
+interface Authoritative {
+  resolution: Effect[];
+  rngCursor: number;
 }
 
 function log(state: GameState, entry: Omit<LogEntry, 'turn' | 'round'>): void {
@@ -199,23 +214,63 @@ function handlePlaceFleet(
     tone: 'system',
   });
 
-  // Both fleets in the water — the battle begins.
-  if (state.players.every((p) => p.ready)) {
-    state.phase = 'battle';
-    state.activePlayer = 0;
-    state.round = 1;
-    beginTurn(state, 0, effects);
-    effects.push({ kind: 'turnChanged', player: 0, round: 1 });
-    log(state, { player: 0, key: 'log.battleStart', tone: 'system' });
+  startBattleIfReady(state, effects);
+  return null;
+}
+
+/**
+ * Online counterpart to `placeFleet`: the opponent is ready, and that is all we
+ * are entitled to know. Seats a phantom fleet so ship counts, victory checks
+ * and the fleet panel work without a single position crossing the wire.
+ */
+function handlePlaceFleetHidden(
+  state: GameState,
+  action: Extract<GameAction, { type: 'placeFleetHidden' }>,
+  effects: Effect[],
+): ActionResult | null {
+  if (state.phase !== 'placement') return reject(state, 'error.notPlacementPhase');
+
+  const player = state.players[action.player];
+  if (player.ready) return reject(state, 'error.alreadyReady');
+  if (action.gadgets.length > GADGET_LOADOUT_SIZE) {
+    return reject(state, 'error.tooManyGadgets');
   }
 
+  player.gadgets = action.gadgets.slice();
+  player.ships = phantomFleet(action.player);
+  // Mines and decoys stay empty on purpose: we learn about them the only way
+  // we are allowed to — by walking into one.
+  player.ready = true;
+
+  log(state, {
+    player: action.player,
+    key: 'log.fleetReady',
+    values: { player: player.displayName },
+    tone: 'system',
+  });
+
+  startBattleIfReady(state, effects);
   return null;
+}
+
+/** Both fleets in the water — the battle begins. */
+function startBattleIfReady(state: GameState, effects: Effect[]): void {
+  if (!state.players.every((p) => p.ready)) return;
+
+  state.phase = 'battle';
+  state.activePlayer = 0;
+  state.round = 1;
+  beginTurn(state, 0, effects);
+  effects.push({ kind: 'turnChanged', player: 0, round: 1 });
+  log(state, { player: 0, key: 'log.battleStart', tone: 'system' });
 }
 
 function handleAttackOrAbility(
   state: GameState,
   action: Extract<GameAction, { type: 'fire' | 'useAbility' }>,
   effects: Effect[],
+  options: ApplyOptions,
+  out: Authoritative,
 ): ActionResult | null {
   if (state.phase !== 'battle') return reject(state, 'error.notBattlePhase');
   if (state.activePlayer !== action.player) return reject(state, 'error.notYourTurn');
@@ -227,22 +282,32 @@ function handleAttackOrAbility(
   const attacker = state.players[action.player];
   const defender = state.players[otherSlot(action.player)];
 
+  /*
+   * The ability writes into its own array rather than straight into `effects`.
+   * That is what lets an online client hand the opponent exactly the effects
+   * the ability produced, without the surrounding energy and turn bookkeeping
+   * that the other side derives for itself anyway.
+   */
+  const produced: Effect[] = [];
+
   const ctx: AbilityContext = {
     state,
     attacker,
     defender,
     slot: action.player,
     rng: state.rng,
-    effects,
+    effects: produced,
     turnEnded: false,
     earnedExtraTurn: false,
   };
 
-  const usable = checkAbility(abilityId, ctx);
-  if (!usable.ok) return reject(state, usable.reason ?? 'error.abilityUnavailable');
+  if (!options.trusted) {
+    const usable = checkAbility(abilityId, ctx);
+    if (!usable.ok) return reject(state, usable.reason ?? 'error.abilityUnavailable');
 
-  const targetError = validateTarget(ability.targeting, target, ctx, abilityId);
-  if (targetError) return reject(state, targetError);
+    const targetError = validateTarget(ability.targeting, target, ctx, abilityId);
+    if (targetError) return reject(state, targetError);
+  }
 
   // Pay first: an ability that fizzles still consumed the charge.
   const cost = ability.cost(ctx);
@@ -254,7 +319,25 @@ function handleAttackOrAbility(
   attacker.stats.abilitiesUsed[abilityId] =
     (attacker.stats.abilitiesUsed[abilityId] ?? 0) + 1;
 
-  ability.resolve(ctx, target);
+  // Runs on both paths — see AbilityDefinition.commit.
+  ability.commit?.(ctx, target);
+
+  if (options.resolution) {
+    applyResolution(ctx, options.resolution, {
+      canEarnExtraTurn: abilityId === 'shot',
+      target,
+    });
+  } else {
+    ability.resolve(ctx, target);
+  }
+
+  // Adopt the resolver's stream position, so the weather roll a few rounds from
+  // now draws the same numbers on both machines.
+  if (options.rngCursor !== undefined) state.rng.cursor = options.rngCursor;
+
+  effects.push(...produced);
+  out.resolution.push(...produced);
+  out.rngCursor = state.rng.cursor;
 
   state.turn += 1;
 
@@ -332,22 +415,30 @@ function handleResign(
 // Entry point
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function applyAction(state: GameState, action: GameAction): ActionResult {
+export function applyAction(
+  state: GameState,
+  action: GameAction,
+  options: ApplyOptions = {},
+): ActionResult {
   if (state.phase === 'finished' && action.type !== 'resign') {
     return reject(state, 'error.gameFinished');
   }
 
   const draft = cloneState(state);
   const effects: Effect[] = [];
+  const out: Authoritative = { resolution: [], rngCursor: draft.rng.cursor };
 
   let rejection: ActionResult | null = null;
   switch (action.type) {
     case 'placeFleet':
       rejection = handlePlaceFleet(draft, action, effects);
       break;
+    case 'placeFleetHidden':
+      rejection = handlePlaceFleetHidden(draft, action, effects);
+      break;
     case 'fire':
     case 'useAbility':
-      rejection = handleAttackOrAbility(draft, action, effects);
+      rejection = handleAttackOrAbility(draft, action, effects, options, out);
       break;
     case 'resign':
       rejection = handleResign(draft, action, effects);
@@ -362,7 +453,13 @@ export function applyAction(state: GameState, action: GameAction): ActionResult 
   // weather roll that a turn change triggers).
   logFromEffects(draft, effects);
 
-  return { ok: true, state: draft, effects };
+  return {
+    ok: true,
+    state: draft,
+    effects,
+    resolution: out.resolution,
+    rngCursor: out.rngCursor,
+  };
 }
 
 /** Convenience for replays and tests: fold a whole action log into a state. */

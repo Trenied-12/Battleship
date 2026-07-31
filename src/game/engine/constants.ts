@@ -8,7 +8,7 @@
 
 import type { ShipClass, WeatherId } from './types';
 
-export const RULES_VERSION = 1;
+export const RULES_VERSION = 2;
 
 export const BOARD_SIZE = 10;
 export const CELL_COUNT = BOARD_SIZE * BOARD_SIZE;
@@ -56,6 +56,16 @@ export const SHIPS_MAY_TOUCH = false;
 
 export const ENERGY_PER_TURN = 1;
 export const ENERGY_START = 0;
+/**
+ * Compensation for moving second (rules v2).
+ *
+ * Whoever shoots first in Battleship is, on average, one shot ahead for the
+ * whole match — and in a game that ends the moment the last cell is hit, that
+ * single tempo step decides close games. One extra unit of energy is worth
+ * roughly one turn of income, which is exactly the deficit being repaid,
+ * without handing the second player an actual advantage.
+ */
+export const SECOND_PLAYER_ENERGY_BONUS = 1;
 /** Hoarding forever would make late game degenerate; the cap forces spending. */
 export const ENERGY_MAX = 15;
 
@@ -83,15 +93,32 @@ export const EXTRA_TURN_ON_HIT = true;
 // Ability tuning
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Energy prices.
+ *
+ * Rules v2 rebalance. The old numbers had artillery at 6 and torpedo at 5,
+ * which made artillery unplayable: the torpedo was cheaper AND swept the whole
+ * row, so it hit more often *and* revealed where the ship was. Nobody with a
+ * spare 6 energy would ever pick the weaker, pricier option.
+ *
+ * The fix works from both ends — artillery down to 4, torpedo up to 7 and its
+ * run capped (see TORPEDO_RANGE) — so the two now trade against each other:
+ *
+ *   artillery  4  three known cells, you choose exactly where
+ *   torpedo    7  six cells from one edge, guaranteed to stop on the first ship
+ *
+ * Cheap and precise against expensive and searching, which is the decision the
+ * energy system is supposed to be about.
+ */
 export const ABILITY_COSTS = {
   shot: 0,
   radar: 4,
-  artillery: 6,
-  torpedo: 5,
+  artillery: 4,
+  torpedo: 7,
   recon: 3,
   salvo: 0, // gated by cooldown, not by energy
   dive: 0, // once per submarine
-  smoke: 0, // once per ship
+  smoke: 0, // capped per match, see SMOKE_USES_PER_MATCH
   repair: 2, // gadget-granted, still costs energy so it is not free value
 } as const;
 
@@ -100,12 +127,30 @@ export const RADAR_RADIUS_WITH_CRUISER = 2; // 5×5 while a cruiser survives
 export const ARTILLERY_LENGTH = 3;
 export const ARTILLERY_LENGTH_HEAVY = 4; // heavyOrdnance gadget
 export const RECON_AREA_SIZE = 4; // 4×4 presence check
+/**
+ * How far a torpedo runs from the edge it enters (rules v2).
+ *
+ * Six of ten cells. Long enough that one torpedo threatens most of a line,
+ * short enough that it cannot sweep an entire row unanswered — and because the
+ * entry edge follows which half you clicked, reaching the far side means
+ * spending a second torpedo from the other direction.
+ */
+export const TORPEDO_RANGE = 6;
 export const SALVO_SHOTS = 3;
-export const SALVO_COOLDOWN_ROUNDS = 8;
+export const SALVO_COOLDOWN_ROUNDS = 7;
 export const DIVE_DURATION_ROUNDS = 2;
 export const DIVE_DURATION_EVASIVE = 3; // evasiveManeuvers gadget
 export const SMOKE_DURATION_ROUNDS = 3;
 export const SMOKE_RADIUS = 1;
+/**
+ * Smoke screens per match (rules v2).
+ *
+ * Was once per ship — ten of them, each blinding radar over a 3×3 area for
+ * three rounds. Chained back to back that is radar switched off for the entire
+ * match, which quietly deleted a whole branch of the game for the opponent.
+ * Two makes smoke a decision about *when* to hide something.
+ */
+export const SMOKE_USES_PER_MATCH = 2;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Weather
@@ -118,7 +163,10 @@ export const WEATHER_DURATION_ROUNDS = 3;
 export const WEATHER_WEIGHTS: Record<WeatherId, number> = {
   clear: 20,
   storm: 12,
-  denseFog: 8,
+  // Dense fog switches off every special ability at once, which punishes the
+  // player who saved energy for exactly this moment and rewards nobody. Kept as
+  // a rare shock rather than a regular one (rules v2: 8 → 5).
+  denseFog: 5,
   thunderstorm: 6,
   highSeas: 10,
   deadCalm: 10,
