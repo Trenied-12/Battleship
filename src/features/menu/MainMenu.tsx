@@ -12,7 +12,16 @@ import { t } from '@/i18n/de';
 import { cn } from '@/lib/cn';
 import { useUiStore } from '@/stores/uiStore';
 
-export type MenuTarget = 'play' | 'multiplayer' | 'profile' | 'leaderboard' | 'stats' | 'shop' | 'achievements' | 'replays';
+export type MenuTarget =
+  | 'play'
+  | 'multiplayer'
+  | 'codex'
+  | 'profile'
+  | 'leaderboard'
+  | 'stats'
+  | 'shop'
+  | 'achievements'
+  | 'replays';
 
 interface Entry {
   id: MenuTarget;
@@ -28,12 +37,15 @@ const ENTRIES: Entry[] = [
   // an odd count leaves a lone card stranded on the last row.
   { id: 'play', icon: '⚓', wide: true },
   { id: 'multiplayer', icon: '🛰️', wide: true },
-  { id: 'profile', icon: '🎖️', phase: 4 },
+  // Full width on purpose. This game looks like Battleship and is not, and a
+  // new player who never finds the rules concludes the interface is noise.
+  { id: 'codex', icon: '📖', wide: true },
+  { id: 'profile', icon: '🎖️' },
+  { id: 'stats', icon: '📊' },
+  { id: 'achievements', icon: '🏅' },
+  { id: 'shop', icon: '🔩' },
   { id: 'leaderboard', icon: '🏆', phase: 4 },
-  { id: 'stats', icon: '📊', phase: 4 },
   { id: 'replays', icon: '⏪', phase: 5 },
-  { id: 'shop', icon: '🔩', phase: 6 },
-  { id: 'achievements', icon: '🏅', phase: 6 },
 ];
 
 export function MainMenu({ onSelect }: { onSelect: (target: MenuTarget) => void }) {

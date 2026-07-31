@@ -115,8 +115,16 @@ export interface GameDoc {
 
   /** SHA-256 of each player's fleet + salt. See ARCHITECTURE §4. */
   commitments: Record<string, string>;
-  /** Written only at the end, so the commitments can be verified. */
-  reveal: Record<string, { fleet: PlacedShip[]; salt: string }> | null;
+  /**
+   * Written only at the end, so the commitments can be verified.
+   *
+   * Carries mines and decoys as well as ships, because all three went into the
+   * hash — a reveal without them could not be checked at all.
+   */
+  reveal: Record<
+    string,
+    { fleet: PlacedShip[]; mines: CellIndex[]; decoys: CellIndex[]; salt: string }
+  > | null;
 
   winner: PlayerSlot | null;
   endReason: EndReason | null;

@@ -24,19 +24,24 @@ import {
   applyAction,
   otherSlot,
   projectEffects,
+  type CellIndex,
   type GadgetId,
   type GameAction,
+  type PlacedShip,
   type PlayerSlot,
 } from '@/game/engine';
 import { ABILITIES } from '@/game/content/abilities';
-import { commitFleet } from '@/services/firebase/commitment';
+import { commitFleet, verifyCommitment } from '@/services/firebase/commitment';
 import {
   beat,
   closeLobby,
   createMatch,
+  finishGame,
   joinMatch,
+  loadOwnFleet,
   publishAction,
   publishResolution,
+  revealFleet,
   submitFleet as pushFleet,
   watchActions,
   watchGame,
@@ -62,6 +67,16 @@ export interface OpenLobby extends LobbyDoc {
   code: string;
 }
 
+/**
+ * Whether the opponent's published fleet matches the hash they committed to
+ * before the first shot.
+ *
+ *   unknown  — the match is still running, or they have not revealed yet
+ *   verified — their board was what they said it was, all game
+ *   broken   — it was not. They resolved at least one shot dishonestly.
+ */
+export type Integrity = 'unknown' | 'verified' | 'broken';
+
 export interface OnlineStore {
   phase: OnlinePhase;
   code: string | null;
@@ -73,6 +88,8 @@ export interface OnlineStore {
   lobbies: OpenLobby[];
   busy: boolean;
   error: string | null;
+  /** Result of checking the opponent's commitment once the match is over. */
+  integrity: Integrity;
 
   openLobby(): Promise<void>;
   host(gadgets: GadgetId[], listed: boolean): Promise<void>;
@@ -102,6 +119,23 @@ let appliedLocally = new Set<number>();
 let loadout: GadgetId[] = [];
 let started = false;
 
+/**
+ * Our own fleet and the salt behind our commitment.
+ *
+ * Held here rather than only in the engine state because the salt is not part
+ * of the game — it exists solely to make the hash unguessable, and it has to
+ * survive until the reveal at the very end.
+ */
+interface OwnSecret {
+  fleet: PlacedShip[];
+  mines: CellIndex[];
+  decoys: CellIndex[];
+  salt: string;
+}
+let ownSecret: OwnSecret | null = null;
+/** Guards against revealing twice when both clients notice the end at once. */
+let revealSent = false;
+
 function reset(): void {
   for (const unsubscribe of subscriptions) unsubscribe();
   subscriptions = [];
@@ -111,6 +145,8 @@ function reset(): void {
   cursor = 0;
   appliedLocally = new Set();
   started = false;
+  ownSecret = null;
+  revealSent = false;
 }
 
 /** True when only the opponent's client can say what happened. */
@@ -136,6 +172,11 @@ export const useOnlineStore = create<OnlineStore>((set, get) => {
    * failure mode the whole design exists to prevent.
    */
   function drain(): void {
+    drainLog();
+    checkFinished();
+  }
+
+  function drainLog(): void {
     const { slot, gameId } = get();
     if (slot === null || !gameId) return;
 
@@ -152,6 +193,29 @@ export const useOnlineStore = create<OnlineStore>((set, get) => {
       // Our own placement and own-board abilities were applied the moment we
       // issued them; the echo carries no new information.
       if (appliedLocally.has(cursor)) {
+        cursor += 1;
+        continue;
+      }
+
+      /*
+       * Reconnect. After a reload nothing remembers that we placed a fleet —
+       * the log only records that player N reported ready. Taken at face value
+       * we would seat a phantom for ourselves and lose our own board, so the
+       * real placement is substituted back in from our private document.
+       */
+      if (action.type === 'placeFleetHidden' && mine) {
+        if (!ownSecret) return; // still loading; the next snapshot drains again
+        useMatchStore.getState().applyFromLog(
+          {
+            type: 'placeFleet',
+            player: slot,
+            ships: ownSecret.fleet,
+            mines: ownSecret.mines,
+            decoys: ownSecret.decoys,
+            gadgets: action.gadgets,
+          },
+          {},
+        );
         cursor += 1;
         continue;
       }
@@ -184,6 +248,58 @@ export const useOnlineStore = create<OnlineStore>((set, get) => {
       });
       cursor += 1;
     }
+  }
+
+  /**
+   * End of match: record the result and open our own board for inspection.
+   *
+   * This is the half of the commitment scheme that gives it teeth. Up to here
+   * the hash was only a promise; publishing fleet and salt is what lets the
+   * other side check that every "miss" we reported was really a miss.
+   */
+  function checkFinished(): void {
+    const state = useMatchStore.getState().state;
+    const { gameId, slot } = get();
+    const session = useSessionStore.getState().user;
+
+    if (!state || state.phase !== 'finished') return;
+    if (!gameId || slot === null || !session || revealSent || !ownSecret) return;
+    revealSent = true;
+
+    // Both clients attempt this and the loser of the race is rejected by the
+    // rules — harmless, the outcome written is identical either way.
+    void finishGame(gameId, state.winner, state.endReason).catch(() => {});
+
+    void revealFleet(
+      gameId,
+      session.uid,
+      ownSecret.fleet,
+      ownSecret.mines,
+      ownSecret.decoys,
+      ownSecret.salt,
+    ).catch(() => set({ error: 'online.revealFailed' }));
+  }
+
+  /** Checks the opponent's revealed board against the hash they committed to. */
+  async function verifyOpponent(game: GameDoc): Promise<void> {
+    if (get().integrity !== 'unknown') return;
+
+    const me = useSessionStore.getState().user?.uid;
+    const opponentId = game.playerIds.find((id) => id !== me);
+    if (!opponentId) return;
+
+    const reveal = game.reveal?.[opponentId];
+    const commitment = game.commitments?.[opponentId];
+    if (!reveal || !commitment) return;
+
+    const honest = await verifyCommitment(
+      commitment,
+      reveal.fleet,
+      reveal.mines,
+      reveal.decoys,
+      reveal.salt,
+    );
+    set({ integrity: honest ? 'verified' : 'broken' });
   }
 
   function findAnswer(seq: number): ActionDoc | null {
@@ -242,6 +358,13 @@ export const useOnlineStore = create<OnlineStore>((set, get) => {
 
       void (async () => {
         const { hash, salt } = await commitFleet(action.ships, action.mines, action.decoys);
+        // Kept for the reveal at the end — the salt exists nowhere else.
+        ownSecret = {
+          fleet: action.ships,
+          mines: action.mines,
+          decoys: action.decoys,
+          salt,
+        };
         await pushFleet(
           gameId,
           session.uid,
@@ -292,6 +415,16 @@ export const useOnlineStore = create<OnlineStore>((set, get) => {
     const session = useSessionStore.getState().user;
     if (!session) return;
 
+    // Loaded before the log is streamed: on a reconnect, drainLog needs our own
+    // fleet the moment it reaches our placement entry.
+    ownSecret = await loadOwnFleet(gameId, session.uid)
+      .then((doc) =>
+        doc
+          ? { fleet: doc.fleet, mines: doc.mines, decoys: doc.decoys, salt: doc.salt }
+          : null,
+      )
+      .catch(() => null);
+
     subscriptions.push(
       await watchGame(gameId, (game) => {
         if (!game) return;
@@ -314,6 +447,9 @@ export const useOnlineStore = create<OnlineStore>((set, get) => {
   function onGame(game: GameDoc, gameId: string, slot: PlayerSlot): void {
     const opponentId = game.playerIds.find((id) => id !== useSessionStore.getState().user?.uid);
     const opponent = opponentId ? game.players[opponentId] : undefined;
+
+    // Fires as soon as their reveal lands, which may be after ours.
+    void verifyOpponent(game);
 
     set({
       opponentName: opponent?.displayName ?? null,
@@ -360,6 +496,7 @@ export const useOnlineStore = create<OnlineStore>((set, get) => {
     lobbies: [],
     busy: false,
     error: null,
+    integrity: 'unknown',
 
     async openLobby() {
       const user = await useSessionStore.getState().connect();
@@ -430,6 +567,7 @@ export const useOnlineStore = create<OnlineStore>((set, get) => {
         opponentName: null,
         opponentSeenAt: null,
         error: null,
+        integrity: 'unknown',
       });
     },
 

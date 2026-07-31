@@ -12,6 +12,7 @@ import {
   DIVE_DURATION_ROUNDS,
   SMOKE_DURATION_ROUNDS,
   SMOKE_RADIUS,
+  SMOKE_USES_PER_MATCH,
 } from '../../engine/constants';
 import type { CellIndex } from '../../engine/types';
 import type { AbilityDefinition } from './types';
@@ -68,6 +69,11 @@ export const dive: AbilityDefinition = {
 /**
  * Smoke screen: a ship blankets its surroundings, blinding enemy radar there.
  * The zone sits on the OWNER's board, because it defends the owner's cells.
+ *
+ * Capped at SMOKE_USES_PER_MATCH (rules v2). It used to be once per ship, which
+ * meant ten screens a match — chained end to end, that was enemy radar switched
+ * off from the first round to the last, and a player who had spent gadget slots
+ * on radar never found out why it never worked.
  */
 export const smoke: AbilityDefinition = {
   id: 'smoke',
@@ -80,6 +86,12 @@ export const smoke: AbilityDefinition = {
   cost: () => 0,
 
   available(ctx) {
+    // The reducer counts every use, so this reads the match total without the
+    // ability having to keep a second tally of its own.
+    const used = ctx.attacker.stats.abilitiesUsed.smoke ?? 0;
+    if (used >= SMOKE_USES_PER_MATCH) {
+      return { ok: false, reason: 'ability.noSmokeLeft' };
+    }
     const ready = ctx.attacker.ships.some((s) => !s.sunk && !s.abilityUsed);
     return ready ? { ok: true } : { ok: false, reason: 'ability.noSmokeShip' };
   },

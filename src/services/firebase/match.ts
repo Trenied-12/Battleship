@@ -325,13 +325,17 @@ export async function revealFleet(
   gameId: string,
   uid: string,
   fleet: PlacedShip[],
+  mines: CellIndex[],
+  decoys: CellIndex[],
   salt: string,
 ): Promise<void> {
   const { db } = await getFirebase();
-  const { doc, serverTimestamp, updateDoc } = await import('firebase/firestore');
+  const { doc, updateDoc } = await import('firebase/firestore');
+  // Touches `reveal` and nothing else — deliberately not even `updatedAt`.
+  // A finished match is immutable except for this one field, so any extra key
+  // in the same write would be rejected by the security rules wholesale.
   await updateDoc(doc(db, paths.game(gameId)), {
-    [`reveal.${uid}`]: { fleet, salt },
-    updatedAt: serverTimestamp(),
+    [`reveal.${uid}`]: { fleet, mines, decoys, salt },
   });
 }
 
